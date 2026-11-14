@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import re
+import signal
 import subprocess
 from pathlib import Path
 from typing import Any, List
 
+from openjarvis.automation.terminal import FORBIDDEN_PATTERNS
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
+from openjarvis.security.root_check import ensure_non_root
 from openjarvis.tools._stubs import BaseTool, ToolSpec
+
+logger = logging.getLogger(__name__)
 
 # Maximum output size per stream (100 KB)
 _MAX_OUTPUT_BYTES = 102_400
@@ -19,6 +26,28 @@ _MAX_TIMEOUT = 300
 
 # Default timeout (seconds)
 _DEFAULT_TIMEOUT = 30
+
+# Prohibited environment variable patterns for passthrough (injection / credential risks)
+_FORBIDDEN_ENV_PATTERNS = (
+    r"^LD_",
+    r"^DYLD_",
+    r"^PYTHON",
+    r"^NODE_",
+    r"^BASH_",
+    r"^PERL",
+    r"^RUBY",
+    r"^JAVA_TOOL_OPTIONS$",
+    r"^PROMPT_COMMAND$",
+    r"^ENV$",
+    r"^SHELLOPTS$",
+    r"^BASHOPTS$",
+    r"KEY",
+    r"SECRET",
+    r"TOKEN",
+    r"PASSWORD",
+    r"CREDENTIAL",
+    r"AUTH",
+)
 
 # Environment variables always passed through on every platform.
 _PORTABLE_ENV_KEYS = (
@@ -98,6 +127,9 @@ class ShellExecTool(BaseTool):
         )
 
     def execute(self, **params: Any) -> ToolResult:
+        # Enforce non-root execution
+        ensure_non_root("ShellExecTool")
+
         command = params.get("command", "")
         if not command:
             return ToolResult(
@@ -134,6 +166,25 @@ class ShellExecTool(BaseTool):
                     success=False,
                 )
 
+        # Check for forbidden dangerous patterns (sudo, su, fork bombs, destructive root wipes)
+        for pattern in FORBIDDEN_PATTERNS:
+            if re.search(pattern, command, re.IGNORECASE):
+                logger.warning(
+                    "Shell execution rejected: '%s' matches prohibited security pattern: %s",
+                    command,
+                    pattern,
+                )
+                return ToolResult(
+                    tool_name="shell_exec",
+                    content=f"Execution rejected: Command matches prohibited security pattern '{pattern}'.",
+                    success=False,
+                    metadata={
+                        "returncode": -1,
+                        "timeout_used": timeout,
+                        "working_dir": working_dir,
+                    },
+                )
+
         # Build sanitised environment
         env: dict[str, str] = {}
         for key in _BASE_ENV_KEYS:
@@ -143,6 +194,14 @@ class ShellExecTool(BaseTool):
 
         env_passthrough: List[str] = params.get("env_passthrough") or []
         for key in env_passthrough:
+            if not isinstance(key, str) or not key:
+                continue
+            if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", key):
+                logger.warning("Rejected invalid env_passthrough variable syntax: %s", key)
+                continue
+            if any(re.search(pat, key, re.IGNORECASE) for pat in _FORBIDDEN_ENV_PATTERNS):
+                logger.warning("Rejected prohibited env_passthrough variable: %s", key)
+                continue
             val = os.environ.get(key)
             if val is not None:
                 env[key] = val
@@ -185,6 +244,7 @@ class ShellExecTool(BaseTool):
                 timeout=timeout,
                 cwd=working_dir,
                 env=env,
+                start_new_session=True if os.name != "nt" else False,
             )
         except subprocess.TimeoutExpired:
             return ToolResult(

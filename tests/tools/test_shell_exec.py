@@ -377,3 +377,84 @@ class TestSanitizedEnvWindowsKeys:
         assert payload["SystemRoot"] == os.environ["SystemRoot"]
         assert payload["LOCALAPPDATA"] == local_app_data
         assert payload["dns_ok"] is True
+
+
+class TestShellExecSecurityHardening:
+    """Security verification tests for ShellExecTool hardening."""
+
+    @pytest.mark.parametrize(
+        "bad_cmd",
+        [
+            "sudo apt update",
+            "su - root",
+            "doas cat /etc/shadow",
+            "pkexec id",
+            ":(){ :|:& };:",
+            "rm -rf /",
+            "rm -rf / ",
+            "mkfs /dev/sda",
+            "dd if=/dev/zero of=/dev/sda",
+            "echo evil | bash",
+            "echo evil | sh",
+            "whoami > /etc/passwd",
+        ],
+    )
+    def test_forbidden_patterns_rejected(self, bad_cmd: str):
+        tool = ShellExecTool()
+        result = tool.execute(command=bad_cmd)
+        assert result.success is False
+        assert "prohibited security pattern" in result.content
+        assert result.metadata["returncode"] == -1
+
+    def test_prohibited_env_passthrough_keys_filtered(self, monkeypatch):
+        captured_env: dict = {}
+
+        def _fake_run(*args, **kwargs):
+            captured_env.update(kwargs.get("env") or {})
+            return subprocess.CompletedProcess(args, 0, stdout="ok\n", stderr="")
+
+        monkeypatch.setenv("LD_PRELOAD", "/evil/lib.so")
+        monkeypatch.setenv("PYTHONPATH", "/evil/python")
+        monkeypatch.setenv("BASH_ENV", "/evil/bashrc")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "secret123")
+        monkeypatch.setenv("SAFE_FEATURE_FLAG", "enabled")
+
+        tool = ShellExecTool()
+        with (
+            patch(
+                "openjarvis._rust_bridge.get_rust_module",
+                side_effect=ImportError("force Python fallback"),
+            ),
+            patch("subprocess.run", side_effect=_fake_run),
+        ):
+            result = tool.execute(
+                command="echo ok",
+                env_passthrough=[
+                    "LD_PRELOAD",
+                    "PYTHONPATH",
+                    "BASH_ENV",
+                    "AWS_SECRET_ACCESS_KEY",
+                    "SAFE_FEATURE_FLAG",
+                    "INVALID-SYNTAX;VAR",
+                ],
+            )
+
+        assert result.success is True
+        assert "LD_PRELOAD" not in captured_env
+        assert "PYTHONPATH" not in captured_env
+        assert "BASH_ENV" not in captured_env
+        assert "AWS_SECRET_ACCESS_KEY" not in captured_env
+        assert "INVALID-SYNTAX;VAR" not in captured_env
+        assert captured_env.get("SAFE_FEATURE_FLAG") == "enabled"
+
+    def test_root_check_enforced(self):
+        import openjarvis.tools.shell_exec as cur_module
+
+        tool = cur_module.ShellExecTool()
+        with patch.object(
+            cur_module,
+            "ensure_non_root",
+            side_effect=PermissionError("Root execution is prohibited"),
+        ):
+            with pytest.raises(PermissionError, match="Root execution is prohibited"):
+                tool.execute(command="echo hi")

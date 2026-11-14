@@ -58,6 +58,23 @@ class TestBuildSafeEnv:
         finally:
             del os.environ["SUPER_SECRET_KEY_XYZ"]
 
+    def test_prohibited_passthrough_and_extra_filtered(self) -> None:
+        os.environ["LD_PRELOAD"] = "/evil/lib.so"
+        os.environ["BASH_ENV"] = "/evil/bashrc"
+        try:
+            env = build_safe_env(
+                passthrough=["LD_PRELOAD", "BASH_ENV"],
+                extra={"DYLD_INSERT_LIBRARIES": "/evil/dyld", "SECRET_KEY": "pass123", "SAFE_VAR": "val123"},
+            )
+            assert "LD_PRELOAD" not in env
+            assert "BASH_ENV" not in env
+            assert "DYLD_INSERT_LIBRARIES" not in env
+            assert "SECRET_KEY" not in env
+            assert env.get("SAFE_VAR") == "val123"
+        finally:
+            del os.environ["LD_PRELOAD"]
+            del os.environ["BASH_ENV"]
+
 
 # ---------------------------------------------------------------------------
 # run_sandboxed tests

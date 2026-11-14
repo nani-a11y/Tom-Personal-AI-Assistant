@@ -505,62 +505,6 @@ class CommandExecutor:
 
         return True, "Command allowed.", has_destructive, tokens
 
-        cmd_clean = cmd_line.strip()
-
-        # 1. Check for shell metacharacters and command chaining
-        if SHELL_METACHARS_PATTERN.search(cmd_clean):
-            return (
-                False,
-                "Rejected dangerous shell metacharacters or command chaining: command must be a single direct invocation.",
-                False,
-                [],
-            )
-
-        # 2. Check forbidden regex patterns (sudo, forkbomb, etc.)
-        for pattern in FORBIDDEN_PATTERNS:
-            if re.search(pattern, cmd_clean, re.IGNORECASE):
-                return False, f"Rejected dangerous or privileged pattern: {pattern}", False, []
-
-        # 3. Tokenize command respecting quotes
-        try:
-            tokens = shlex.split(cmd_clean)
-        except ValueError as exc:
-            return False, f"Command parsing error: {exc}", False, []
-
-        if not tokens:
-            return False, "Empty command.", False, []
-
-        # 4. Check binary in allowlist
-        bin_name = os.path.basename(tokens[0])
-        if bin_name not in self.allowed_commands:
-            if bin_name == "rm":
-                return (
-                    False,
-                    "Command binary 'rm' is disallowed. Filesystem deletions must be performed through SafeFileOperations.",
-                    False,
-                    [],
-                )
-            return (
-                False,
-                f"Command binary '{bin_name}' is not in the permitted allowlist.",
-                False,
-                [],
-            )
-
-        # 5. Deep argument validation for specific commands
-        valid_args, arg_reason = self._validate_command_arguments(tokens, cwd=cwd)
-        if not valid_args:
-            return False, arg_reason, False, []
-
-        # 6. Check destructive patterns
-        has_destructive = False
-        for dest_pat in DESTRUCTIVE_PATTERNS:
-            if re.search(dest_pat, cmd_clean, re.IGNORECASE):
-                has_destructive = True
-                break
-
-        return True, "Command allowed.", has_destructive, tokens
-
     def execute(
         self,
         cmd_line: str,

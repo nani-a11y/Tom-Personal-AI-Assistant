@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import signal
 import subprocess
 from dataclasses import dataclass
@@ -27,6 +28,28 @@ _SAFE_ENV_VARS = frozenset(
     }
 )
 
+# Prohibited environment patterns for injection and credential security
+_FORBIDDEN_ENV_PATTERNS = (
+    r"^LD_",
+    r"^DYLD_",
+    r"^PYTHON",
+    r"^NODE_",
+    r"^BASH_",
+    r"^PERL",
+    r"^RUBY",
+    r"^JAVA_TOOL_OPTIONS$",
+    r"^PROMPT_COMMAND$",
+    r"^ENV$",
+    r"^SHELLOPTS$",
+    r"^BASHOPTS$",
+    r"KEY",
+    r"SECRET",
+    r"TOKEN",
+    r"PASSWORD",
+    r"CREDENTIAL",
+    r"AUTH",
+)
+
 
 @dataclass(slots=True)
 class SandboxResult:
@@ -46,16 +69,33 @@ def build_safe_env(
     """Build a sanitized environment dict.
 
     Only copies safe vars from current env, plus any in passthrough list.
-    Extra vars are added directly.
+    Extra vars are added directly. Prohibited injection variables are filtered.
     """
     env: Dict[str, str] = {}
-    allowed = _SAFE_ENV_VARS | frozenset(passthrough or [])
+    safe_passthrough: List[str] = []
+    for key in passthrough or []:
+        if not isinstance(key, str) or not key:
+            continue
+        if any(re.search(pat, key, re.IGNORECASE) for pat in _FORBIDDEN_ENV_PATTERNS):
+            logger.warning("subprocess_sandbox: filtered prohibited passthrough key '%s'", key)
+            continue
+        safe_passthrough.append(key)
+
+    allowed = _SAFE_ENV_VARS | frozenset(safe_passthrough)
     for key in allowed:
         val = os.environ.get(key)
         if val is not None:
             env[key] = val
+
     if extra:
-        env.update(extra)
+        for k, v in extra.items():
+            if not isinstance(k, str) or not k:
+                continue
+            if any(re.search(pat, k, re.IGNORECASE) for pat in _FORBIDDEN_ENV_PATTERNS):
+                logger.warning("subprocess_sandbox: filtered prohibited extra key '%s'", k)
+                continue
+            env[k] = v
+
     return env
 
 

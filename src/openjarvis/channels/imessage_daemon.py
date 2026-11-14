@@ -73,10 +73,11 @@ def send_imessage(chat_identifier: str, message: str) -> bool:
     no message was actually sent.
     """
     escaped = message.replace("\\", "\\\\").replace('"', '\\"')
+    escaped_target = chat_identifier.replace("\\", "\\\\").replace('"', '\\"')
     script = (
         'tell application "Messages"\n'
         "  set targetService to 1st account whose service type = iMessage\n"
-        f'  set targetBuddy to participant "{chat_identifier}" of targetService\n'
+        f'  set targetBuddy to participant "{escaped_target}" of targetService\n'
         f'  send "{escaped}" to targetBuddy\n'
         "end tell"
     )
