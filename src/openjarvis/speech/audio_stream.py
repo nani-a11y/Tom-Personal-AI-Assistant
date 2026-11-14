@@ -224,7 +224,8 @@ class AudioStreamManager:
                     self._in_stream = None
             thread = self._playback_thread
             if thread is not None and thread.is_alive():
-                thread.join(timeout=0.2)
+                thread.join(timeout=1.0)
+            self._playback_thread = None
             self._active_listener_id = None
             self.clear_recording()
 

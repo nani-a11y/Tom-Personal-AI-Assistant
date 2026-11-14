@@ -141,11 +141,17 @@ class MemoryCleanupResult:
     to_state: MemoryPressureState
     rss_before_mb: float
     rss_after_mb: float
-    rss_delta_mb: float  # Positive means memory was successfully released
+    rss_delta_mb: float  # Positive means process RSS was reduced
     attempted_providers: List[str]
-    evicted_providers: List[str]
+    unloaded_providers: List[str]
+    pruned_providers: List[str]
     skipped_active_providers: List[str]
     details: Dict[str, Any]
+
+    @property
+    def evicted_providers(self) -> List[str]:
+        """Combined list of unloaded and pruned providers for backward compatibility."""
+        return self.unloaded_providers + self.pruned_providers
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -156,6 +162,8 @@ class MemoryCleanupResult:
             "rss_after_mb": round(self.rss_after_mb, 2),
             "rss_delta_mb": round(self.rss_delta_mb, 2),
             "attempted_providers": self.attempted_providers,
+            "unloaded_providers": self.unloaded_providers,
+            "pruned_providers": self.pruned_providers,
             "evicted_providers": self.evicted_providers,
             "skipped_active_providers": self.skipped_active_providers,
             "details": self.details,
@@ -451,7 +459,8 @@ class MemoryPressureMonitor:
         """
         rss_before = get_current_process_rss_mb()
         attempted: List[str] = []
-        evicted: List[str] = []
+        unloaded: List[str] = []
+        pruned: List[str] = []
         skipped_active: List[str] = []
         details: Dict[str, Any] = {}
 
@@ -489,16 +498,24 @@ class MemoryPressureMonitor:
                 continue
 
             try:
+                res: Dict[str, Any] = {}
                 if to_state == MemoryPressureState.WARNING:
                     if hasattr(provider, "on_warning") and callable(provider.on_warning):
-                        res = provider.on_warning(snapshot)
-                        details[name] = res
-                        evicted.append(name)
+                        res = provider.on_warning(snapshot) or {}
                 elif to_state == MemoryPressureState.CRITICAL:
                     if hasattr(provider, "on_critical") and callable(provider.on_critical):
-                        res = provider.on_critical(snapshot)
-                        details[name] = res
-                        evicted.append(name)
+                        res = provider.on_critical(snapshot) or {}
+                details[name] = res
+
+                # Accurately distinguish full unload vs cache pruning
+                if res.get("action") == "unloaded_full" or res.get("unloaded") is True:
+                    unloaded.append(name)
+                elif res.get("action") == "pruned_secondary" or res.get("default_voice_preserved") is True:
+                    pruned.append(name)
+                elif res.get("evicted_pipelines", 0) > 0:
+                    pruned.append(name)
+                else:
+                    unloaded.append(name)
             except Exception as exc:
                 logger.warning("Mitigation on provider %r failed: %s", name, exc)
                 details[name] = {"error": str(exc)}
@@ -525,20 +542,22 @@ class MemoryPressureMonitor:
             rss_after_mb=rss_after,
             rss_delta_mb=rss_delta,
             attempted_providers=attempted,
-            evicted_providers=evicted,
+            unloaded_providers=unloaded,
+            pruned_providers=pruned,
             skipped_active_providers=skipped_active,
             details=details,
         )
 
         logger.info(
-            "Memory mitigation complete: from %s to %s | RSS before: %.1f MB, "
-            "after: %.1f MB (freed: %.1f MB) | Evicted: %s | Skipped active: %s",
+            "Memory mitigation complete: from %s to %s | Process RSS before: %.1f MB, "
+            "after: %.1f MB (Process RSS freed: %.1f MB) | Unloaded: %s | Pruned: %s | Skipped active: %s",
             from_state.value,
             to_state.value,
             rss_before,
             rss_after,
             rss_delta,
-            evicted,
+            unloaded,
+            pruned,
             skipped_active,
         )
 

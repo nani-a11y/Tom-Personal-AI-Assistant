@@ -419,6 +419,190 @@ class TestMitigationExecutionAndCleanupTracking(unittest.TestCase):
         self.assertFalse(monitor._running.is_set())
         self.assertIsNone(monitor._monitor_thread)
 
+    def test_monitor_shutdown_while_mitigation_executing(self):
+        """Verify monitor.stop() cleanly shuts down while mitigation worker is actively processing."""
+        monitor = MemoryPressureMonitor(config=MemoryPressureConfig(poll_interval_seconds=1.0))
+        slow_provider = MagicMock()
+        slow_provider.name = "slow_provider"
+        slow_provider.lease = MagicMock(is_active=False)
+
+        def slow_on_critical(snap):
+            time.sleep(0.2)
+            return {"action": "pruned_secondary"}
+
+        slow_provider.on_critical.side_effect = slow_on_critical
+        monitor.register_provider("slow_provider", slow_provider)
+
+        monitor.start()
+        # Enqueue a mitigation item
+        snap = MemorySnapshot(8000, 800, 400, 7200, 90.0, 8000, 1000, 7000, 12.5, 150.0, MemoryPressureState.CRITICAL)
+        monitor._mitigation_queue.put((MemoryPressureState.NORMAL, MemoryPressureState.CRITICAL, snap))
+
+        # Immediately request shutdown while worker is processing
+        t0 = time.perf_counter()
+        monitor.stop(timeout=1.5)
+        dt = time.perf_counter() - t0
+
+        self.assertFalse(monitor._running.is_set())
+        self.assertIsNone(monitor._mitigation_thread)
+        self.assertLess(dt, 2.0)
+
+    def test_ollama_active_request_racing_with_unload(self):
+        """Verify concurrent Ollama generation requests strictly block model unloading."""
+        engine = OllamaEngine()
+        engine._last_used_model = "qwen2.5:3b"
+
+        # Mock generate inner
+        def mock_generate_inner(*args, **kwargs):
+            time.sleep(0.08)
+            return {"content": "response"}
+
+        engine._generate_inner = mock_generate_inner
+
+        unload_attempts = []
+        threads = []
+
+        def worker():
+            engine.generate([], model="qwen2.5:3b")
+
+        for _ in range(5):
+            t = threading.Thread(target=worker)
+            threads.append(t)
+            t.start()
+
+        # While threads are running, try to unload multiple times
+        time.sleep(0.02)
+        for _ in range(3):
+            unload_attempts.append(engine.unload_inactive_model())
+
+        for t in threads:
+            t.join()
+
+        # All concurrent unload attempts during active inference must have returned False
+        self.assertTrue(all(res is False for res in unload_attempts))
+        # Lease reference count must return strictly to 0
+        self.assertEqual(engine.lease.active_count, 0)
+        self.assertFalse(engine.lease.is_active)
+
+        # Now that all requests finished, unload succeeds
+        with patch.object(engine._client, "post") as mock_post:
+            mock_post.return_value.status_code = 200
+            res = engine.unload_inactive_model("qwen2.5:3b")
+            self.assertTrue(res)
+
+    def test_kokoro_prewarming_racing_with_synthesis_and_eviction(self):
+        """Verify Kokoro prewarming and synthesis racing with eviction never crash or evict."""
+        backend = KokoroTTSBackend()
+        try:
+            # Mock ensure_pipeline generator
+            def mock_pipeline_gen(*args, **kwargs):
+                time.sleep(0.08)
+                import numpy as np
+                yield ("text", "phonemes", np.zeros(100, dtype=np.float32))
+
+            mock_pipe = MagicMock(side_effect=mock_pipeline_gen)
+
+            with patch.object(backend, "_ensure_pipeline", return_value=mock_pipe):
+                eviction_results = []
+
+                t_pw = threading.Thread(target=lambda: backend.prewarm("bm_george"))
+                t_syn = threading.Thread(target=lambda: backend.synthesize("Hi", voice_id="bm_george"))
+
+                t_pw.start()
+                t_syn.start()
+                time.sleep(0.02)
+
+                # Attempt eviction while prewarm & synthesis are active
+                for _ in range(3):
+                    eviction_results.append(backend.evict_inactive(keep_default_model=False))
+
+                t_pw.join()
+                t_syn.join()
+
+                # All eviction attempts during active lease must return 0
+                self.assertEqual(eviction_results, [0, 0, 0])
+                # Lease reference count must return strictly to 0
+                self.assertEqual(backend.lease.active_count, 0)
+                self.assertFalse(backend.lease.is_active)
+        finally:
+            backend.close()
+
+    def test_kokoro_usable_after_critical_mitigation(self):
+        """Verify that after CRITICAL mitigation, bm_george remains prewarmed and immediately usable."""
+        backend = KokoroTTSBackend()
+        try:
+            import numpy as np
+            dummy_audio = np.ones(1200, dtype=np.float32)
+            mock_pipe = MagicMock()
+            mock_pipe.side_effect = lambda *a, **kw: [("text", "phonemes", dummy_audio)]
+
+            with patch.object(backend, "_ensure_pipeline", return_value=mock_pipe):
+                # 1. Prewarm primary British voice
+                backend._pipelines["b"] = mock_pipe
+                self.assertTrue(backend.prewarm("bm_george"))
+                self.assertTrue(backend.is_prewarmed("bm_george"))
+
+                # 2. Add dummy secondary American pipeline
+                backend._pipelines["a"] = MagicMock()
+                backend._prewarmed_voices.add("am_adam")
+
+                # 3. Trigger CRITICAL mitigation (available RAM = 750 MB, which is > 500 MB)
+                snap = MagicMock()
+                snap.available_ram_mb = 750.0
+
+                crit_res = backend.on_critical(snap)
+                self.assertTrue(crit_res["default_voice_preserved"])
+                self.assertEqual(crit_res["action"], "pruned_secondary")
+
+                # Verify secondary voice was pruned but primary British pipeline remains
+                self.assertNotIn("a", backend._pipelines)
+                self.assertIn("b", backend._pipelines)
+                self.assertTrue(backend.is_prewarmed("bm_george"))
+                self.assertNotIn("am_adam", backend._prewarmed_voices)
+
+                # 4. Immediate real synthesis of primary voice succeeds without cold reload
+                res = backend.synthesize("Tom is operational, boss.", voice_id="bm_george")
+                self.assertGreater(len(res.audio), 0)
+                self.assertEqual(res.voice_id, "bm_george")
+        finally:
+            backend.close()
+
+    def test_failed_eviction_and_retry_behavior(self):
+        """Verify failed eviction in a provider does not crash mitigation and allows retry."""
+        monitor = MemoryPressureMonitor()
+
+        failing_provider = MagicMock()
+        failing_provider.name = "fragile_cache"
+        failing_provider.lease = MagicMock(is_active=False)
+        failing_provider.can_evict.return_value = True
+        failing_provider.on_critical.side_effect = RuntimeError("Hardware I/O timeout")
+
+        monitor.register_provider("fragile_cache", failing_provider)
+
+        snap = MemorySnapshot(8000, 800, 400, 7200, 90.0, 8000, 1000, 7000, 12.5, 150.0, MemoryPressureState.CRITICAL)
+
+        # 1. First mitigation attempt logs error and records failure in details
+        result1 = monitor._execute_mitigation(
+            from_state=MemoryPressureState.NORMAL,
+            to_state=MemoryPressureState.CRITICAL,
+            snapshot=snap,
+        )
+        self.assertIn("Hardware I/O timeout", result1.details["fragile_cache"]["error"])
+        self.assertNotIn("fragile_cache", result1.unloaded_providers)
+
+        # 2. Provider recovers from fault
+        failing_provider.on_critical.side_effect = None
+        failing_provider.on_critical.return_value = {"unloaded": True}
+
+        # 3. Retry mitigation succeeds
+        result2 = monitor._execute_mitigation(
+            from_state=MemoryPressureState.NORMAL,
+            to_state=MemoryPressureState.CRITICAL,
+            snapshot=snap,
+        )
+        self.assertIn("fragile_cache", result2.unloaded_providers)
+        self.assertTrue(result2.details["fragile_cache"]["unloaded"])
+
 
 if __name__ == "__main__":
     unittest.main()

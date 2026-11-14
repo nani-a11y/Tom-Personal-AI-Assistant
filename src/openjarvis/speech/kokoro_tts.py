@@ -318,14 +318,23 @@ class KokoroTTSBackend(TTSBackend):
     def on_warning(self, snapshot: Any) -> Dict[str, Any]:
         """Soft mitigation: prune non-default secondary voice pipelines, keep primary voice."""
         evicted = self.evict_inactive(keep_default_model=True)
-        return {"evicted_pipelines": evicted, "default_voice_preserved": True}
+        return {
+            "action": "pruned_secondary",
+            "evicted_pipelines": evicted,
+            "default_voice_preserved": True,
+        }
 
     def on_critical(self, snapshot: Any) -> Dict[str, Any]:
         """Hard mitigation: prune secondary pipelines; preserve default voice unless available RAM < 500 MB."""
         avail = getattr(snapshot, "available_ram_mb", 1000.0)
         keep_default = avail > 500.0
         evicted = self.evict_inactive(keep_default_model=keep_default)
-        return {"evicted_pipelines": evicted, "default_voice_preserved": keep_default}
+        action = "pruned_secondary" if keep_default else "unloaded_full"
+        return {
+            "action": action,
+            "evicted_pipelines": evicted,
+            "default_voice_preserved": keep_default,
+        }
 
     def prewarm(
         self,

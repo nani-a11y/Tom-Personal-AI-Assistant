@@ -144,8 +144,8 @@ class TestInterruptionMonitor(unittest.TestCase):
             on_interrupt=on_int,
         )
 
-        # Start non-blocking playback of 2 seconds of silence
-        self.audio_manager.play(np.zeros(24000 * 2, dtype=np.float32), blocking=False)
+        # Start non-blocking simulated playback
+        self.audio_manager._playback_active.set()
         self.assertTrue(self.audio_manager.is_playing())
 
         # Feed speech chunks with RMS > threshold to simulate voice burst
