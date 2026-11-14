@@ -9,6 +9,7 @@ Kokoro TTS, and Ollama in a single low-memory, CPU-optimized lifecycle.
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime, timedelta, timezone
 import enum
 import io
@@ -174,7 +175,6 @@ class VoiceCapabilitySession:
         ttl_seconds: int = 3600,
     ) -> None:
         import secrets
-        from datetime import datetime, timedelta, timezone
 
         self.session_id = session_id or secrets.token_hex(16)
         self.created_at = datetime.now(timezone.utc)
@@ -245,7 +245,7 @@ class TomVoiceStateMachine:
         system_prompt: Optional[str] = None,
         voice_id: str = "bm_george",
         voice_speed: float = 1.0,
-        silence_threshold: float = 500.0,
+        silence_threshold: float = 300.0,
         silence_seconds: float = 1.0,
         startup_silence_seconds: float = 4.0,
         followup_silence_seconds: float = 10.0,
@@ -489,6 +489,7 @@ class TomVoiceStateMachine:
 
         listen_start = time.monotonic()
         pcm_buffer = bytearray()
+        pre_roll: deque[bytes] = deque(maxlen=4)
         speech_started = False
         silence_start: Optional[float] = None
         max_wait = 6.0
@@ -497,18 +498,25 @@ class TomVoiceStateMachine:
             chunk = self.audio_manager.read_chunk(timeout=0.08)
             if not chunk:
                 continue
-            pcm_buffer.extend(chunk)
             rms = calculate_rms(chunk)
             if rms >= self.silence_threshold:
-                speech_started = True
+                if not speech_started:
+                    for c in pre_roll:
+                        pcm_buffer.extend(c)
+                    pre_roll.clear()
+                    speech_started = True
+                pcm_buffer.extend(chunk)
                 silence_start = None
             else:
                 if speech_started:
+                    pcm_buffer.extend(chunk)
                     now = time.monotonic()
                     if silence_start is None:
                         silence_start = now
                     elif (now - silence_start) >= self.silence_seconds:
                         break
+                else:
+                    pre_roll.append(chunk)
 
         if not speech_started or len(pcm_buffer) < 2000:
             logger.info("Voice confirmation: No speech heard; defaulting to deny.")
@@ -744,6 +752,7 @@ class TomVoiceStateMachine:
         silence_start_time: Optional[float] = None
         listen_start = time.monotonic()
         pcm_buffer = bytearray()
+        pre_roll: deque[bytes] = deque(maxlen=4)  # ~320ms pre-speech audio buffer
         timeout_to_use = self.startup_silence_seconds if listen_timeout is None else max(0.5, float(listen_timeout))
 
         while self._running.is_set() and self._current_state == VoiceState.USER_LISTEN:
@@ -764,21 +773,28 @@ class TomVoiceStateMachine:
             if not chunk:
                 continue
 
-            pcm_buffer.extend(chunk)
             rms = calculate_rms(chunk)
 
             if rms >= self.silence_threshold:
                 # Speech detected
-                speech_started = True
+                if not speech_started:
+                    for c in pre_roll:
+                        pcm_buffer.extend(c)
+                    pre_roll.clear()
+                    speech_started = True
+                pcm_buffer.extend(chunk)
                 silence_start_time = None
             else:
                 if speech_started:
+                    pcm_buffer.extend(chunk)
                     # Trailing silence after speech
                     if silence_start_time is None:
                         silence_start_time = now
                     elif (now - silence_start_time) >= self.silence_seconds:
                         logger.info("Silence detected (%.1fs); finishing capture.", self.silence_seconds)
                         break
+                else:
+                    pre_roll.append(chunk)
 
         if not speech_started or len(pcm_buffer) < 9600:  # < 0.3s audio
             return None

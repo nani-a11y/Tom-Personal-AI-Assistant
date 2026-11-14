@@ -184,6 +184,36 @@ class TestMemoryMonitorCore(unittest.TestCase):
         self._write_meminfo(8000000, 1500000, 2100 * 1024, 8000000, 7000000)
         self.assertEqual(self.monitor.sample().state, MemoryPressureState.NORMAL)
 
+    def test_warning_threshold_and_recovery_hysteresis_verification(self):
+        """Verify memory below 1800 MB produces WARNING and requires >1950 MB to return to NORMAL."""
+        # Baseline: 2007 MB available -> NORMAL
+        self._write_meminfo(8000000, 1500000, 2007 * 1024, 8000000, 7000000)
+        snap1 = self.monitor.sample()
+        self.assertEqual(snap1.state, MemoryPressureState.NORMAL)
+
+        # Drop: 1593 MB available (< 1800.0 MB threshold) -> Transitions to WARNING
+        self._write_meminfo(8000000, 1000000, 1593 * 1024, 8000000, 7000000)
+        snap2 = self.monitor.sample()
+        self.assertEqual(snap2.state, MemoryPressureState.WARNING)
+        self.assertEqual(self.monitor.current_state, MemoryPressureState.WARNING)
+
+        # Rise to 1740 MB (< 1800.0 MB) -> Remains WARNING
+        self._write_meminfo(8000000, 1100000, 1740 * 1024, 8000000, 7000000)
+        snap3 = self.monitor.sample()
+        self.assertEqual(snap3.state, MemoryPressureState.WARNING)
+
+        # Rise to 1910 MB (> 1800.0 MB, but < 1800 + 150 = 1950 MB hysteresis boundary) -> Remains WARNING
+        self._write_meminfo(8000000, 1200000, 1910 * 1024, 8000000, 7000000)
+        snap4 = self.monitor.sample()
+        self.assertEqual(snap4.state, MemoryPressureState.WARNING)
+        self.assertEqual(self.monitor.current_state, MemoryPressureState.WARNING)
+
+        # Rise to 2005 MB (> 1950.0 MB hysteresis boundary) -> Recovers to NORMAL
+        self._write_meminfo(8000000, 1500000, 2005 * 1024, 8000000, 7000000)
+        snap5 = self.monitor.sample()
+        self.assertEqual(snap5.state, MemoryPressureState.NORMAL)
+        self.assertEqual(self.monitor.current_state, MemoryPressureState.NORMAL)
+
     def test_fallback_to_psutil_when_meminfo_invalid(self):
         """Verify fallback to psutil when /proc/meminfo cannot be read."""
         self.config.meminfo_path = "/nonexistent/proc/meminfo"

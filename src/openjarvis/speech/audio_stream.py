@@ -329,6 +329,9 @@ class AudioStreamManager:
                 logger.info("Attempting automatic audio stream recovery (device=%s)...", target_device)
 
                 # 1. Cleanly close old stream and clear stale buffers
+                # Temporarily clear _recording_active so the old stream's finished_callback
+                # does not falsely flag an unexpected device disconnection during recovery.
+                self._recording_active.clear()
                 if self._in_stream is not None:
                     try:
                         self._in_stream.stop()
@@ -430,6 +433,7 @@ class AudioStreamManager:
                         device=target_device,
                     )
                     self._in_stream.start()
+                    self._recording_active.set()
                     self._last_device_info = dict(device_info) if isinstance(device_info, dict) else None
                     self._native_sample_rate = native_rate
                     self._consecutive_recovery_failures = 0
@@ -442,6 +446,7 @@ class AudioStreamManager:
                 except Exception as exc:
                     self._consecutive_recovery_failures += 1
                     logger.warning("Failed to restart input stream during recovery: %s", exc)
+                    self._recording_active.clear()
                     self._device_disconnected.set()
                     if self._in_stream is not None:
                         try:
