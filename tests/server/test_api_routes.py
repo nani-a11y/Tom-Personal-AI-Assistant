@@ -195,9 +195,13 @@ class TestMemoryRoutes:
 
 
 class TestMemoryRustMissing:
-    """Regression for #502: when the native ``openjarvis_rust`` extension is
-    missing from the serving venv, memory ops must surface a CLEAR, ACTIONABLE
-    error — never the misleading "Failed to index path" or a 200 silent no-op.
+    """Tests for memory backend behavior when native ``openjarvis_rust`` is absent.
+
+    When ``openjarvis_rust`` is unavailable:
+    1. SQLiteMemory gracefully falls back to the pure-Python SQLite FTS5 backend,
+       allowing storage, search, indexing, and configuration reporting without crashing.
+    2. If a backend genuinely cannot be built (MemoryBackendUnavailable is raised),
+       memory endpoints surface a clear 503 with actionable detail (regression for #502).
     """
 
     @staticmethod
@@ -211,33 +215,61 @@ class TestMemoryRustMissing:
         monkeypatch.setattr(bridge, "get_rust_module", _boom)
         return TestClient(_make_app())
 
-    def test_store_is_not_a_silent_noop(self, monkeypatch):
+    def test_store_and_search_with_python_fallback(self, monkeypatch):
+        """When openjarvis_rust is missing, SQLiteMemory falls back to pure-Python FTS5."""
         client = self._client(monkeypatch)
+        resp = client.post("/v1/memory/store", json={"content": "hello python fallback"})
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "stored"
+
+        # Verify it can be searched
+        search_resp = client.post("/v1/memory/search", json={"query": "python fallback"})
+        assert search_resp.status_code == 200
+        results = search_resp.json()["results"]
+        assert len(results) >= 1
+        assert "hello python fallback" in results[0]["content"]
+
+    def test_index_with_python_fallback(self, monkeypatch, tmp_path):
+        """When openjarvis_rust is missing, indexing works via pure-Python SQLite."""
+        (tmp_path / "note.txt").write_text("hello world some content here")
+        client = self._client(monkeypatch)
+        resp = client.post("/v1/memory/index", json={"path": str(tmp_path)})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data.get("status") == "indexed"
+        assert data.get("chunks_indexed", 0) >= 1
+
+    def test_config_reports_available_with_fallback(self, monkeypatch):
+        """When openjarvis_rust is missing, config reports sqlite is available via pure-Python fallback."""
+        client = self._client(monkeypatch)
+        resp = client.get("/v1/memory/config")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["available"] is True
+        assert data["backend_type"] == "sqlite"
+
+    def test_unsupported_backend_unavailable_raises_503(self, monkeypatch):
+        """Regression for #502: when a memory backend cannot be built and raises
+        MemoryBackendUnavailable, memory ops must surface a clear 503 with actionable
+        detail pointing at openjarvis_rust and maturin develop.
+        """
+        from openjarvis.tools.storage._stubs import MemoryBackendUnavailable
+
+        def _unavailable(*args, **kwargs):
+            raise MemoryBackendUnavailable()
+
+        monkeypatch.setattr("openjarvis.tools.storage.sqlite.SQLiteMemory", _unavailable)
+        client = TestClient(_make_app())
+
         resp = client.post("/v1/memory/store", json={"content": "hi"})
-        # Must NOT return the old 200 {"status":"stored","note":"no backend..."}.
         assert resp.status_code == 503
         detail = resp.json()["detail"]
         assert "openjarvis_rust" in detail
         assert "maturin develop" in detail
 
-    def test_index_surfaces_actionable_detail(self, monkeypatch, tmp_path):
-        (tmp_path / "note.txt").write_text("hello world some content here")
-        client = self._client(monkeypatch)
-        resp = client.post("/v1/memory/index", json={"path": str(tmp_path)})
-        assert resp.status_code == 503
-        detail = resp.json()["detail"]
-        # The frontend reads this `detail`; it must point at the real cause,
-        # not blame the indexed path.
-        assert "openjarvis_rust" in detail
-        assert detail != "Failed to index path"
-        assert detail != "No memory backend available"
-
-    def test_config_reports_unavailable(self, monkeypatch):
-        client = self._client(monkeypatch)
-        resp = client.get("/v1/memory/config")
-        assert resp.status_code == 200
-        data = resp.json()
-        # Must not falsely report a healthy backend when none could be built.
+        resp_cfg = client.get("/v1/memory/config")
+        assert resp_cfg.status_code == 200
+        data = resp_cfg.json()
         assert data["available"] is False
         assert "openjarvis_rust" in (data["detail"] or "")
 
