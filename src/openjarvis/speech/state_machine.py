@@ -322,6 +322,11 @@ class TomVoiceStateMachine:
         self._lock = threading.Lock()
         self._listener_id: str = f"voice_sm_{id(self)}"
 
+        # Asynchronous TTS pre-warming state
+        self._prewarm_thread: Optional[threading.Thread] = None
+        self._prewarm_lock = threading.Lock()
+        self._prewarm_started = False
+
         self.system_prompt = system_prompt
         # Conversation history
         self.history: List[Message] = []
@@ -1373,7 +1378,47 @@ class TomVoiceStateMachine:
             if self._current_state != VoiceState.WAKE_LISTEN:
                 self._set_state(VoiceState.WAKE_LISTEN)
 
-    def start(self) -> None:
+    def prewarm_tts(self, block: bool = False) -> bool:
+        """Pre-warm the TTS backend to eliminate first-response latency.
+
+        Args:
+            block: If True, execute synchronously on the calling thread.
+                   If False (default), launch in a background daemon thread so
+                   microphone capture and wake-word detection start immediately.
+        """
+        if self.tts_backend is None:
+            return False
+
+        if not hasattr(self.tts_backend, "prewarm") or not callable(self.tts_backend.prewarm):
+            return False
+
+        with self._prewarm_lock:
+            if self._prewarm_started and not block:
+                return True
+            self._prewarm_started = True
+
+            if block:
+                try:
+                    return bool(self.tts_backend.prewarm(voice_id=self.voice_id))
+                except Exception as exc:
+                    logger.warning("Synchronous TTS pre-warm failed: %s", exc)
+                    return False
+
+            def _worker() -> None:
+                try:
+                    self.tts_backend.prewarm(voice_id=self.voice_id)
+                except Exception as exc:
+                    logger.warning("Background TTS pre-warm failed: %s", exc)
+
+            self._prewarm_thread = threading.Thread(
+                target=_worker,
+                name="TomTTSPrewarmWorker",
+                daemon=True,
+            )
+            self._prewarm_thread.start()
+            return True
+
+    def start(self, prewarm: bool = True) -> None:
         """Start the continuous voice state machine."""
         with self._lock:
             if self._running.is_set():
@@ -1385,6 +1430,9 @@ class TomVoiceStateMachine:
                     "cannot start duplicate voice state machine."
                 )
             self._running.set()
+
+        if prewarm:
+            self.prewarm_tts(block=False)
 
         logger.info("Tom Continuous Voice State Machine started.")
         self._set_state(VoiceState.WAKE_LISTEN)
@@ -1405,6 +1453,8 @@ class TomVoiceStateMachine:
     def stop(self) -> None:
         """Stop the continuous voice state machine."""
         with self._lock:
+            with self._prewarm_lock:
+                self._prewarm_started = False
             if not self._running.is_set():
                 self.audio_manager.unregister_listener(self._listener_id)
                 return

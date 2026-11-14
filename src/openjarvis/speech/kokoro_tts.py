@@ -129,6 +129,9 @@ class KokoroTTSBackend(TTSBackend):
         # documented as thread-safe, and an LRU entry must not be evicted and
         # closed while another thread is still synthesizing with it.
         self._pipeline_lock = threading.RLock()
+        self._prewarm_lock = threading.Lock()
+        self._prewarmed_voices: set[str] = set()
+        self._is_closed = False
 
     @staticmethod
     def _lang_for_voice(voice_id: str) -> str:
@@ -246,12 +249,60 @@ class KokoroTTSBackend(TTSBackend):
 
     def close(self) -> None:
         """Release every cached pipeline and clear the cache."""
-        with self._pipeline_lock:
-            pipelines = list(self._pipelines.values())
-            self._pipelines.clear()
-            for pipeline in pipelines:
-                self._cleanup_pipeline(pipeline)
-            self._model = None
+        with self._prewarm_lock:
+            self._is_closed = True
+            with self._pipeline_lock:
+                pipelines = list(self._pipelines.values())
+                self._pipelines.clear()
+                for pipeline in pipelines:
+                    self._cleanup_pipeline(pipeline)
+                self._model = None
+                self._prewarmed_voices.clear()
+
+    def is_prewarmed(self, voice_id: Optional[str] = None) -> bool:
+        """Check whether a voice (or default voice) has completed pre-warming."""
+        target_voice = voice_id or _DEFAULT_VOICE_ID
+        with self._prewarm_lock:
+            return target_voice in self._prewarmed_voices
+
+    def prewarm(
+        self,
+        voice_id: str = _DEFAULT_VOICE_ID,
+        phrase: str = ".",
+    ) -> bool:
+        """Pre-warm model weights, G2P phonemizer, and voice tensors without audio output.
+
+        Eliminates first-utterance cold-start latency by ensuring KModel,
+        KPipeline, and PyTorch kernels are fully resident in memory.
+        Idempotent and thread-safe.
+        """
+        if self._is_closed:
+            return False
+
+        with self._prewarm_lock:
+            if voice_id in self._prewarmed_voices:
+                return True
+
+            try:
+                lang_code = self._lang_for_voice(voice_id)
+                with self._pipeline_lock:
+                    if self._is_closed:
+                        return False
+                    pipeline = self._ensure_pipeline(lang_code)
+                    # Run a single generator step with minimal input; audio is discarded
+                    for _, _, _ in pipeline(phrase, voice=voice_id, speed=1.0):
+                        pass
+
+                self._prewarmed_voices.add(voice_id)
+                logger.info("Kokoro TTS successfully pre-warmed for voice %r.", voice_id)
+                return True
+            except Exception as exc:
+                logger.warning(
+                    "Kokoro TTS pre-warming encountered an issue for voice %r: %s",
+                    voice_id,
+                    exc,
+                )
+                return False
 
     def synthesize(
         self,

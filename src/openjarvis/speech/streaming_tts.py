@@ -118,6 +118,26 @@ class StreamingTTSPipeline:
         self.on_sentence_started = on_sentence_started
         self.on_sentence_played = on_sentence_played
 
+    def prewarm(self) -> bool:
+        """Pre-warm the underlying TTS backend for the configured voice without audio output."""
+        if hasattr(self.tts_backend, "prewarm") and callable(self.tts_backend.prewarm):
+            try:
+                return bool(self.tts_backend.prewarm(voice_id=self.voice_id))
+            except Exception as exc:
+                logger.warning("StreamingTTSPipeline prewarm failed: %s", exc)
+                return False
+        return False
+
+    @property
+    def is_prewarmed(self) -> bool:
+        """Check whether the underlying TTS backend is pre-warmed."""
+        if hasattr(self.tts_backend, "is_prewarmed") and callable(self.tts_backend.is_prewarmed):
+            try:
+                return bool(self.tts_backend.is_prewarmed(voice_id=self.voice_id))
+            except Exception:
+                return False
+        return False
+
     def process_stream(
         self,
         token_stream: Iterable[str],
