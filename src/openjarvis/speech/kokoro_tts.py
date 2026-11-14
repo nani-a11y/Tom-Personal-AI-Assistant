@@ -20,8 +20,10 @@ import sys
 import threading
 import types
 from collections import OrderedDict
-from typing import Any, Dict, List
+import gc
+from typing import Any, Dict, List, Optional
 
+from openjarvis.core.memory_monitor import ResourceLease
 from openjarvis.core.registry import TTSRegistry
 from openjarvis.speech.tts import TTSBackend, TTSResult
 
@@ -132,6 +134,9 @@ class KokoroTTSBackend(TTSBackend):
         self._prewarm_lock = threading.Lock()
         self._prewarmed_voices: set[str] = set()
         self._is_closed = False
+        self.name = "kokoro_tts"
+        self.lease = ResourceLease("kokoro_tts")
+        self.default_voice_id = "bm_george"
 
     @staticmethod
     def _lang_for_voice(voice_id: str) -> str:
@@ -265,6 +270,63 @@ class KokoroTTSBackend(TTSBackend):
         with self._prewarm_lock:
             return target_voice in self._prewarmed_voices
 
+    def can_evict(self) -> bool:
+        """Return True if no synthesis or prewarming is actively holding the lease."""
+        return (not self.lease.is_active) and (not self._is_closed)
+
+    def evict_inactive(self, keep_default_model: bool = True) -> int:
+        """Prune inactive voice pipelines and free memory without interrupting active speech.
+
+        Protected by self.lease: returns 0 immediately if active synthesis or
+        prewarming holds the lease. Always preserves the default voice (bm_george)
+        unless keep_default_model is explicitly set to False during emergency recovery.
+        """
+        if self.lease.is_active or self._is_closed:
+            logger.debug("Skipping Kokoro eviction: active lease held or backend closed.")
+            return 0
+
+        evicted_count = 0
+        with self._prewarm_lock:
+            with self._pipeline_lock:
+                default_voice = getattr(self, "default_voice_id", "bm_george")
+                default_lang = self._lang_for_voice(default_voice)
+
+                to_remove = []
+                for lang in list(self._pipelines.keys()):
+                    if keep_default_model and lang == default_lang:
+                        continue
+                    to_remove.append(lang)
+
+                for lang in to_remove:
+                    pipe = self._pipelines.pop(lang, None)
+                    if pipe is not None:
+                        self._cleanup_pipeline(pipe)
+                        evicted_count += 1
+
+                if keep_default_model:
+                    self._prewarmed_voices = {v for v in self._prewarmed_voices if v == default_voice}
+                else:
+                    self._prewarmed_voices.clear()
+                    self._model = None
+                    evicted_count += 1
+
+        if evicted_count > 0:
+            gc.collect()
+            logger.info("KokoroTTSBackend evicted %d inactive voice pipelines (keep_default=%s)", evicted_count, keep_default_model)
+        return evicted_count
+
+    def on_warning(self, snapshot: Any) -> Dict[str, Any]:
+        """Soft mitigation: prune non-default secondary voice pipelines, keep primary voice."""
+        evicted = self.evict_inactive(keep_default_model=True)
+        return {"evicted_pipelines": evicted, "default_voice_preserved": True}
+
+    def on_critical(self, snapshot: Any) -> Dict[str, Any]:
+        """Hard mitigation: prune secondary pipelines; preserve default voice unless available RAM < 500 MB."""
+        avail = getattr(snapshot, "available_ram_mb", 1000.0)
+        keep_default = avail > 500.0
+        evicted = self.evict_inactive(keep_default_model=keep_default)
+        return {"evicted_pipelines": evicted, "default_voice_preserved": keep_default}
+
     def prewarm(
         self,
         voice_id: str = _DEFAULT_VOICE_ID,
@@ -279,30 +341,31 @@ class KokoroTTSBackend(TTSBackend):
         if self._is_closed:
             return False
 
-        with self._prewarm_lock:
-            if voice_id in self._prewarmed_voices:
-                return True
+        with self.lease.hold():
+            with self._prewarm_lock:
+                if voice_id in self._prewarmed_voices:
+                    return True
 
-            try:
-                lang_code = self._lang_for_voice(voice_id)
-                with self._pipeline_lock:
-                    if self._is_closed:
-                        return False
-                    pipeline = self._ensure_pipeline(lang_code)
-                    # Run a single generator step with minimal input; audio is discarded
-                    for _, _, _ in pipeline(phrase, voice=voice_id, speed=1.0):
-                        pass
+                try:
+                    lang_code = self._lang_for_voice(voice_id)
+                    with self._pipeline_lock:
+                        if self._is_closed:
+                            return False
+                        pipeline = self._ensure_pipeline(lang_code)
+                        # Run a single generator step with minimal input; audio is discarded
+                        for _, _, _ in pipeline(phrase, voice=voice_id, speed=1.0):
+                            pass
 
-                self._prewarmed_voices.add(voice_id)
-                logger.info("Kokoro TTS successfully pre-warmed for voice %r.", voice_id)
-                return True
-            except Exception as exc:
-                logger.warning(
-                    "Kokoro TTS pre-warming encountered an issue for voice %r: %s",
-                    voice_id,
-                    exc,
-                )
-                return False
+                    self._prewarmed_voices.add(voice_id)
+                    logger.info("Kokoro TTS successfully pre-warmed for voice %r.", voice_id)
+                    return True
+                except Exception as exc:
+                    logger.warning(
+                        "Kokoro TTS pre-warming encountered an issue for voice %r: %s",
+                        voice_id,
+                        exc,
+                    )
+                    return False
 
     def synthesize(
         self,
@@ -312,28 +375,29 @@ class KokoroTTSBackend(TTSBackend):
         speed: float = 1.0,
         output_format: str = "wav",
     ) -> TTSResult:
-        import numpy as np
-        import soundfile as sf
+        with self.lease.hold():
+            import numpy as np
+            import soundfile as sf
 
-        lang_code = self._lang_for_voice(voice_id)
-        with self._pipeline_lock:
-            pipeline = self._ensure_pipeline(lang_code)
-            samples = []
-            for _, _, audio in pipeline(text, voice=voice_id, speed=speed):
-                samples.append(audio)
+            lang_code = self._lang_for_voice(voice_id)
+            with self._pipeline_lock:
+                pipeline = self._ensure_pipeline(lang_code)
+                samples = []
+                for _, _, audio in pipeline(text, voice=voice_id, speed=speed):
+                    samples.append(audio)
 
-        if not samples:
-            return TTSResult(
-                audio=b"",
-                format=output_format,
-                voice_id=voice_id,
-                metadata={"backend": "kokoro", "lang_code": lang_code},
-            )
+            if not samples:
+                return TTSResult(
+                    audio=b"",
+                    format=output_format,
+                    voice_id=voice_id,
+                    metadata={"backend": "kokoro", "lang_code": lang_code},
+                )
 
-        combined = np.concatenate(samples)
-        buf = io.BytesIO()
-        sf.write(buf, combined, 24000, format=output_format.upper())
-        buf.seek(0)
+            combined = np.concatenate(samples)
+            buf = io.BytesIO()
+            sf.write(buf, combined, 24000, format=output_format.upper())
+            buf.seek(0)
 
         return TTSResult(
             audio=buf.read(),

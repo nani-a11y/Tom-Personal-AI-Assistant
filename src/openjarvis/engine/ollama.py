@@ -12,6 +12,7 @@ from typing import Any, Dict, List
 
 import httpx
 
+from openjarvis.core.memory_monitor import ResourceLease
 from openjarvis.core.registry import EngineRegistry
 from openjarvis.core.types import Message
 from openjarvis.engine._base import (
@@ -145,8 +146,73 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         self._client = httpx.Client(base_url=self._host, timeout=self._timeout)
         # Last stream usage — captured from Ollama's final chunk
         self._last_stream_usage: Dict[str, int] = {}
+        self.name = "ollama"
+        self.lease = ResourceLease("ollama")
+        self._last_used_model: Optional[str] = None
+
+    def can_evict(self) -> bool:
+        """Return True if no requests are actively executing against Ollama."""
+        return not self.lease.is_active
+
+    def unload_inactive_model(self, model: Optional[str] = None) -> bool:
+        """Request Ollama to unload model weights using keep_alive: 0.
+
+        Protected by self.lease: returns False immediately if an active request
+        holds the lease.
+        """
+        if self.lease.is_active:
+            logger.debug("Skipping Ollama model unload: active request lease held.")
+            return False
+
+        target_model = model or self._last_used_model
+        if not target_model:
+            return False
+
+        try:
+            resp = self._client.post(
+                "/api/generate",
+                json={"model": target_model, "keep_alive": 0},
+                timeout=5.0,
+            )
+            if resp.status_code == 200:
+                logger.info("Requested Ollama to unload model %r (keep_alive: 0)", target_model)
+                return True
+            else:
+                logger.debug("Ollama model unload returned %d: %s", resp.status_code, resp.text)
+                return False
+        except Exception as exc:
+            logger.debug("Could not signal Ollama model unload: %s", exc)
+            return False
+
+    def on_warning(self, snapshot: Any) -> Dict[str, Any]:
+        """Soft mitigation: preserve active model in memory to avoid cold re-loading lag."""
+        return {"unloaded": False, "reason": "model kept resident during warning"}
+
+    def on_critical(self, snapshot: Any) -> Dict[str, Any]:
+        """Hard mitigation: request Ollama to unload inactive model weights."""
+        unloaded = self.unload_inactive_model()
+        return {"unloaded": unloaded, "model": self._last_used_model}
 
     def generate(
+        self,
+        messages: Sequence[Message],
+        *,
+        model: str,
+        temperature: float = 0.7,
+        max_tokens: int = 1024,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        self._last_used_model = model
+        with self.lease.hold():
+            return self._generate_inner(
+                messages,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs,
+            )
+
+    def _generate_inner(
         self,
         messages: Sequence[Message],
         *,
@@ -450,6 +516,26 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
+        self._last_used_model = model
+        with self.lease.hold():
+            async for chunk in self._stream_inner(
+                messages,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs,
+            ):
+                yield chunk
+
+    async def _stream_inner(
+        self,
+        messages: Sequence[Message],
+        *,
+        model: str,
+        temperature: float = 0.7,
+        max_tokens: int = 1024,
+        **kwargs: Any,
+    ) -> AsyncIterator[str]:
         payload: Dict[str, Any] = {
             "model": model,
             "messages": messages_to_dicts(messages),
@@ -522,6 +608,26 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
             ) from exc
 
     async def stream_full(
+        self,
+        messages: Sequence[Message],
+        *,
+        model: str,
+        temperature: float = 0.7,
+        max_tokens: int = 1024,
+        **kwargs: Any,
+    ) -> AsyncIterator[StreamChunk]:
+        self._last_used_model = model
+        with self.lease.hold():
+            async for chunk in self._stream_full_inner(
+                messages,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs,
+            ):
+                yield chunk
+
+    async def _stream_full_inner(
         self,
         messages: Sequence[Message],
         *,

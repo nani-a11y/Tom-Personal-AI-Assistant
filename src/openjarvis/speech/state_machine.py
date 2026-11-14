@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
+from openjarvis.core.memory_monitor import MemoryPressureState, ResourceLease
 from openjarvis.core.types import Message, Role
 from openjarvis.security.root_check import ensure_non_root
 from openjarvis.speech.audio_stream import AudioStreamError, AudioStreamManager
@@ -259,6 +260,7 @@ class TomVoiceStateMachine:
         on_transcript: Optional[Callable[[str], None]] = None,
         on_response: Optional[Callable[[str], None]] = None,
         confirm_callback: Optional[Callable[[str], bool]] = None,
+        memory_monitor: Optional[Any] = None,
     ) -> None:
         """Initialize the continuous voice state machine."""
         ensure_non_root("TomVoiceStateMachine")
@@ -321,6 +323,19 @@ class TomVoiceStateMachine:
         self._running = threading.Event()
         self._lock = threading.Lock()
         self._listener_id: str = f"voice_sm_{id(self)}"
+
+        # Memory pressure monitoring and resource protection
+        self.name = "voice_state_machine"
+        self.lease = ResourceLease("voice_state_machine")
+        self.memory_monitor = memory_monitor
+        if self.memory_monitor is not None:
+            if self.stt_backend is not None and hasattr(self.stt_backend, "name"):
+                self.memory_monitor.register_provider(self.stt_backend.name, self.stt_backend)
+            if self.tts_backend is not None and hasattr(self.tts_backend, "name"):
+                self.memory_monitor.register_provider(self.tts_backend.name, self.tts_backend)
+            if self.engine is not None and hasattr(self.engine, "name"):
+                self.memory_monitor.register_provider(self.engine.name, self.engine)
+            self.memory_monitor.register_provider(self.name, self)
 
         # Asynchronous TTS pre-warming state
         self._prewarm_thread: Optional[threading.Thread] = None
@@ -395,10 +410,43 @@ class TomVoiceStateMachine:
         """Return True if the state machine loop is active."""
         return self._running.is_set()
 
+    def can_evict(self) -> bool:
+        """Return True if state machine is idle (WAKE_LISTEN or STOPPED)."""
+        return not self.lease.is_active
+
+    @property
+    def is_active(self) -> bool:
+        """True if an active conversation or inference turn is underway."""
+        return self.lease.is_active
+
+    def on_warning(self, snapshot: Any) -> Dict[str, Any]:
+        """Soft mitigation: preserve conversation history and models."""
+        return {"action": "none", "state": self._current_state.value}
+
+    def on_critical(self, snapshot: Any) -> Dict[str, Any]:
+        """Hard mitigation: clear uncommitted conversation history if idle."""
+        if not self.lease.is_active:
+            import gc
+            gc.collect()
+            return {"action": "gc_collected", "state": self._current_state.value}
+        return {"action": "skipped_active", "state": self._current_state.value}
+
     def _set_state(self, new_state: VoiceState) -> None:
         """Transition to a new state and notify listeners."""
         old_state = self._current_state
         if old_state != new_state:
+            active_states = {
+                VoiceState.USER_LISTEN,
+                VoiceState.TRANSCRIBE,
+                VoiceState.THINK,
+                VoiceState.SPEAK,
+                VoiceState.CONFIRM_LISTEN,
+            }
+            if new_state in active_states and old_state not in active_states:
+                self.lease.acquire()
+            elif new_state not in active_states and old_state in active_states:
+                self.lease.release()
+
             self._current_state = new_state
             logger.info("Voice State: %s → %s", old_state.value, new_state.value)
             if self.on_state_change is not None:
@@ -1391,6 +1439,14 @@ class TomVoiceStateMachine:
 
         if not hasattr(self.tts_backend, "prewarm") or not callable(self.tts_backend.prewarm):
             return False
+
+        if self.memory_monitor is not None:
+            try:
+                if getattr(self.memory_monitor, "current_state", None) == MemoryPressureState.CRITICAL:
+                    logger.warning("Memory pressure is CRITICAL; skipping Kokoro TTS prewarming to prevent OOM.")
+                    return False
+            except Exception:
+                pass
 
         with self._prewarm_lock:
             if self._prewarm_started and not block:

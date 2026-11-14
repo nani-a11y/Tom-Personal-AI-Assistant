@@ -5,8 +5,10 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
-from typing import List, Optional
+import threading
+from typing import Any, Dict, List, Optional
 
+from openjarvis.core.memory_monitor import ResourceLease
 from openjarvis.core.registry import SpeechRegistry
 from openjarvis.speech._stubs import Segment, SpeechBackend, TranscriptionResult
 
@@ -40,6 +42,40 @@ class FasterWhisperBackend(SpeechBackend):
         self._compute_type = compute_type
         self._model: Optional[WhisperModel] = None
         self._last_error: Optional[str] = None
+        self.name = "faster_whisper"
+        self.lease = ResourceLease("faster_whisper")
+        self._model_lock = threading.Lock()
+
+    def can_evict(self) -> bool:
+        """Return True if no active transcription is currently underway."""
+        return not self.lease.is_active
+
+    def unload(self) -> bool:
+        """Safely release the cached Whisper model if idle.
+        
+        Protected by self.lease: never unloads while transcription is active.
+        """
+        if self.lease.is_active:
+            logger.debug("Skipping Faster-Whisper unload: active transcription lease held.")
+            return False
+
+        with self._model_lock:
+            if self._model is not None:
+                self._model = None
+                import gc
+                gc.collect()
+                logger.info("FasterWhisperBackend unloaded cached model.")
+                return True
+            return False
+
+    def on_warning(self, snapshot: Any) -> Dict[str, Any]:
+        """Soft mitigation: preserve model in memory to avoid cold re-load lag."""
+        return {"unloaded": False, "reason": "model kept resident during warning"}
+
+    def on_critical(self, snapshot: Any) -> Dict[str, Any]:
+        """Hard mitigation: unload idle model to release ~150-250 MB."""
+        unloaded = self.unload()
+        return {"unloaded": unloaded}
 
     def _resolve_compute_type(self) -> str:
         """Pick a CTranslate2 compute type supported by the configured device."""
@@ -128,37 +164,38 @@ class FasterWhisperBackend(SpeechBackend):
         language: Optional[str] = None,
     ) -> TranscriptionResult:
         """Transcribe audio bytes using Faster-Whisper."""
-        try:
-            model = self._ensure_model()
-
-            # Write audio to a temp file (faster-whisper needs a file path).
-            # delete=False + manual unlink: on Windows an open
-            # NamedTemporaryFile holds an exclusive handle, so PyAV's reopen
-            # of tmp.name inside model.transcribe() fails with EACCES.
-            suffix = f".{format}" if not format.startswith(".") else format
-            tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
+        with self.lease.hold():
             try:
-                with tmp:
-                    tmp.write(audio)
+                model = self._ensure_model()
 
-                kwargs = {}
-                if language:
-                    kwargs["language"] = language
-
-                segments_iter, info = model.transcribe(tmp.name, **kwargs)
-                segments_list = list(segments_iter)
-            finally:
+                # Write audio to a temp file (faster-whisper needs a file path).
+                # delete=False + manual unlink: on Windows an open
+                # NamedTemporaryFile holds an exclusive handle, so PyAV's reopen
+                # of tmp.name inside model.transcribe() fails with EACCES.
+                suffix = f".{format}" if not format.startswith(".") else format
+                tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
                 try:
-                    os.unlink(tmp.name)
-                except OSError as unlink_exc:
-                    logger.debug(
-                        "Could not remove temp audio file %s: %s",
-                        tmp.name,
-                        unlink_exc,
-                    )
-        except Exception as exc:
-            self._last_error = str(exc)
-            raise
+                    with tmp:
+                        tmp.write(audio)
+
+                    kwargs = {}
+                    if language:
+                        kwargs["language"] = language
+
+                    segments_iter, info = model.transcribe(tmp.name, **kwargs)
+                    segments_list = list(segments_iter)
+                finally:
+                    try:
+                        os.unlink(tmp.name)
+                    except OSError as unlink_exc:
+                        logger.debug(
+                            "Could not remove temp audio file %s: %s",
+                            tmp.name,
+                            unlink_exc,
+                        )
+            except Exception as exc:
+                self._last_error = str(exc)
+                raise
 
         # Build result
         text = "".join(seg.text for seg in segments_list).strip()

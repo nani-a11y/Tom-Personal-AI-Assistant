@@ -591,6 +591,22 @@ def chat(
 
             effective_wake_ack = "none" if no_audio_feedback else config.speech.voice_wake_ack
 
+            mem_monitor = None
+            if getattr(config, "memory_monitor", None) and config.memory_monitor.enabled:
+                from openjarvis.core.memory_monitor import MemoryPressureConfig, get_memory_monitor
+                mm_cfg = MemoryPressureConfig(
+                    warning_available_mb=config.memory_monitor.warning_available_mb,
+                    critical_available_mb=config.memory_monitor.critical_available_mb,
+                    warning_swap_percent=config.memory_monitor.warning_swap_percent,
+                    critical_swap_percent=config.memory_monitor.critical_swap_percent,
+                    hysteresis_mb=config.memory_monitor.hysteresis_mb,
+                    poll_interval_seconds=config.memory_monitor.poll_interval_seconds,
+                    enabled=config.memory_monitor.enabled,
+                    meminfo_path=config.memory_monitor.meminfo_path,
+                )
+                mem_monitor = get_memory_monitor(config=mm_cfg)
+                mem_monitor.start()
+
             state_machine = TomVoiceStateMachine(
                 audio_manager=audio_mgr,
                 wake_detector=wake_detector,
@@ -616,6 +632,7 @@ def chat(
                 on_transcript=on_user_tx,
                 on_response=on_bot_resp,
                 confirm_callback=None,  # Dedicated spoken confirmation via CONFIRM_LISTEN state (no stdin deadlock)
+                memory_monitor=mem_monitor,
             )
 
             if overlay_mode:
@@ -664,6 +681,9 @@ def chat(
                         console.print("\n[dim]Voice loop stopped.[/dim]")
                 finally:
                     state_machine.stop()
+
+            if mem_monitor is not None:
+                mem_monitor.stop()
 
         if memory_service is not None:
             memory_service.stop()

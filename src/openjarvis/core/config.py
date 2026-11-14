@@ -1671,6 +1671,20 @@ class SpeechConfig:
 
 
 @dataclass(slots=True)
+class MemoryMonitorConfig:
+    """System memory pressure monitoring settings for low-RAM hosts."""
+
+    enabled: bool = True
+    warning_available_mb: float = 1800.0
+    critical_available_mb: float = 900.0
+    warning_swap_percent: float = 75.0
+    critical_swap_percent: float = 90.0
+    hysteresis_mb: float = 150.0
+    poll_interval_seconds: float = 5.0
+    meminfo_path: str = "/proc/meminfo"
+
+
+@dataclass(slots=True)
 class OptimizeConfig:
     """Configuration optimization settings."""
 
@@ -1832,6 +1846,7 @@ class JarvisConfig:
     skills: SkillsConfig = field(default_factory=SkillsConfig)
     digest: DigestConfig = field(default_factory=DigestConfig)
     proactive: ProactiveConfig = field(default_factory=ProactiveConfig)
+    memory_monitor: MemoryMonitorConfig = field(default_factory=MemoryMonitorConfig)
     mining: Optional["MiningConfig"] = None
 
     @property
@@ -2162,6 +2177,7 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
             "system_prompt",
             "compression",
             "skills",
+            "memory_monitor",
         )
         for section_name in top_sections:
             if section_name in data:
