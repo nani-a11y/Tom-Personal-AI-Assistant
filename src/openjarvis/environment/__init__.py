@@ -1,0 +1,87 @@
+"""Smart environment, connected devices, and sensory monitoring subsystem for Tom."""
+
+from __future__ import annotations
+
+from openjarvis.environment.mock_provider import MockEnvironmentProvider
+from openjarvis.environment.models import (
+    BooleanConfirmationRejectedError,
+    Device,
+    DeviceActionRequest,
+    DeviceActionResult,
+    DeviceActionType,
+    DeviceAvailability,
+    DeviceCapability,
+    DeviceCategory,
+    DeviceNotFoundError,
+    DeviceOfflineError,
+    DeviceState,
+    DeviceVerificationError,
+    DuplicateDeviceError,
+    EnvironmentAuthorizationError,
+    EnvironmentError,
+    EnvironmentParameterTamperingError,
+    EnvironmentReadOnlyError,
+    EnvironmentTokenExpiredError,
+    EnvironmentTokenMismatchError,
+    EnvironmentTokenReplayError,
+    EnvironmentTokenRequiredError,
+    InvalidDeviceDataError,
+    ProviderConfigurationError,
+    ProviderError,
+    ProviderTimeoutError,
+    ProviderUnavailableError,
+    RoomInfo,
+    RoomNotFoundError,
+    SensorReading,
+    UnsupportedDeviceActionError,
+)
+from openjarvis.environment.permissions import EnvironmentAuthorizationGate
+from openjarvis.environment.provider import BaseEnvironmentProvider
+from openjarvis.environment.providers.home_assistant import (
+    HomeAssistantProvider,
+    is_local_or_private_host,
+    validate_home_assistant_endpoint,
+)
+from openjarvis.environment.registry import DeviceRegistry
+from openjarvis.environment.service import EnvironmentService
+
+__all__ = [
+    "BaseEnvironmentProvider",
+    "BooleanConfirmationRejectedError",
+    "Device",
+    "DeviceActionRequest",
+    "DeviceActionResult",
+    "DeviceActionType",
+    "DeviceAvailability",
+    "DeviceCapability",
+    "DeviceCategory",
+    "DeviceNotFoundError",
+    "DeviceOfflineError",
+    "DeviceRegistry",
+    "DeviceState",
+    "DeviceVerificationError",
+    "DuplicateDeviceError",
+    "EnvironmentAuthorizationError",
+    "EnvironmentAuthorizationGate",
+    "EnvironmentError",
+    "EnvironmentParameterTamperingError",
+    "EnvironmentReadOnlyError",
+    "EnvironmentService",
+    "EnvironmentTokenExpiredError",
+    "EnvironmentTokenMismatchError",
+    "EnvironmentTokenReplayError",
+    "EnvironmentTokenRequiredError",
+    "HomeAssistantProvider",
+    "InvalidDeviceDataError",
+    "MockEnvironmentProvider",
+    "ProviderConfigurationError",
+    "ProviderError",
+    "ProviderTimeoutError",
+    "ProviderUnavailableError",
+    "RoomInfo",
+    "RoomNotFoundError",
+    "SensorReading",
+    "UnsupportedDeviceActionError",
+    "is_local_or_private_host",
+    "validate_home_assistant_endpoint",
+]

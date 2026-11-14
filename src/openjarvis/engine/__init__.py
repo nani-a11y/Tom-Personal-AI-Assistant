@@ -38,6 +38,47 @@ def _register_optional_engines() -> None:
 # Optional engines — only register if their SDK deps are present
 _register_optional_engines()
 
+
+def register_builtin_engines() -> None:
+    """Ensure standard built-in engines are registered in ``EngineRegistry``.
+
+    This can be called safely at any time, including after registry resets in test runners.
+    """
+    from openjarvis.core.registry import EngineRegistry
+    from openjarvis.engine.ollama import OllamaEngine
+    from openjarvis.engine.nim import NIMEngine
+    from openjarvis.engine.openai_compat_engines import (
+        ExoEngine,
+        LemonadeEngine,
+        LlamaCppEngine,
+        LMStudioEngine,
+        MLXEngine,
+        NexaEngine,
+        SGLangEngine,
+        UzuEngine,
+        VLLMEngine,
+    )
+
+    standard_engines = [
+        ("ollama", OllamaEngine),
+        ("nim", NIMEngine),
+        ("vllm", VLLMEngine),
+        ("sglang", SGLangEngine),
+        ("llamacpp", LlamaCppEngine),
+        ("mlx", MLXEngine),
+        ("lmstudio", LMStudioEngine),
+        ("exo", ExoEngine),
+        ("nexa", NexaEngine),
+        ("uzu", UzuEngine),
+        ("lemonade", LemonadeEngine),
+    ]
+    for key, cls in standard_engines:
+        if not EngineRegistry.contains(key):
+            EngineRegistry.register_value(key, cls)
+
+    _register_optional_engines()
+
+
 __all__ = [
     "EngineConnectionError",
     "EngineContextLengthError",
@@ -47,4 +88,5 @@ __all__ = [
     "get_engine",
     "looks_like_context_length_error",
     "messages_to_dicts",
+    "register_builtin_engines",
 ]

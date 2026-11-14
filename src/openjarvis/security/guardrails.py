@@ -70,6 +70,10 @@ class GuardrailsEngine(InferenceEngine):
         """Delegate to the wrapped engine."""
         return self._engine.engine_id
 
+    def __getattr__(self, name: str) -> Any:
+        """Delegate any unknown attributes to the wrapped engine."""
+        return getattr(self._engine, name)
+
     # -- scanning helpers ----------------------------------------------------
 
     def _scan_text(self, text: str) -> ScanResult:

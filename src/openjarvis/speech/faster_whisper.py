@@ -31,9 +31,9 @@ class FasterWhisperBackend(SpeechBackend):
 
     def __init__(
         self,
-        model_size: str = "base",
-        device: str = "auto",
-        compute_type: str = "float16",
+        model_size: str = "tiny.en",
+        device: str = "cpu",
+        compute_type: str = "int8",
     ) -> None:
         self._model_size = model_size
         self._device = device
@@ -87,11 +87,36 @@ class FasterWhisperBackend(SpeechBackend):
                 )
                 raise ImportError(self._last_error)
             compute_type = self._resolve_compute_type()
-            self._model = WhisperModel(
-                self._model_size,
-                device=self._device,
-                compute_type=compute_type,
-            )
+            try:
+                self._model = WhisperModel(
+                    self._model_size,
+                    device=self._device,
+                    compute_type=compute_type,
+                )
+            except Exception as exc:
+                self._last_error = f"Failed to load Faster-Whisper model {self._model_size!r}: {exc}"
+                logger.warning(
+                    "Faster-Whisper failed to load model %r (%s). Attempting fallback to 'base'...",
+                    self._model_size,
+                    exc,
+                )
+                if self._model_size != "base":
+                    try:
+                        self._model = WhisperModel(
+                            "base",
+                            device=self._device,
+                            compute_type=compute_type,
+                        )
+                        logger.info("Successfully fell back to Faster-Whisper 'base' model.")
+                        self._last_error = None
+                        return self._model
+                    except Exception as fallback_exc:
+                        self._last_error = (
+                            f"Failed to load {self._model_size!r} and fallback 'base': {fallback_exc}"
+                        )
+                        logger.error("%s", self._last_error)
+                        raise RuntimeError(self._last_error) from exc
+                raise RuntimeError(self._last_error) from exc
         self._last_error = None
         return self._model
 

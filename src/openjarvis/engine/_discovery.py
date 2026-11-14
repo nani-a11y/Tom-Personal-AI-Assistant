@@ -63,6 +63,12 @@ def _make_engine(key: str, config: JarvisConfig) -> InferenceEngine:
             sampling=cfg.sampling,
         )
 
+    # ollama: pass configured host and timeout
+    if key == "ollama":
+        host = config.engine.ollama.host or getattr(config.engine, "ollama_host", None)
+        timeout = getattr(config.engine.ollama, "timeout", 120.0)
+        return cls(host=host or None, timeout=timeout)
+
     host_attr = _HOST_MAP.get(key)
     if host_attr is not None:
         host = getattr(config.engine, host_attr, None)

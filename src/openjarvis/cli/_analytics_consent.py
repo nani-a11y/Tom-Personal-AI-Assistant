@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import click
-import tomlkit
+try:
+    import tomlkit
+except ModuleNotFoundError:
+    tomlkit = None  # type: ignore[assignment]
 
 from openjarvis.core.config import AnalyticsConfig
 
@@ -44,6 +47,8 @@ def ask_analytics_consent(host: str | None = None) -> bool:
 
 def apply_analytics_choice(content: str, choice: bool | None, *, prompt: bool) -> str:
     """Persist an explicit flag or terminal choice in generated/copied TOML."""
+    if tomlkit is None:
+        return content
     if choice is None:
         if not prompt or not click.get_text_stream("stdin").isatty():
             # Defaults are off. Preserve an explicitly supplied config in

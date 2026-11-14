@@ -369,6 +369,7 @@ class OllamaEngineConfig:
     """Per-engine config for Ollama."""
 
     host: str = ""
+    timeout: float = 120.0
 
 
 @dataclass(slots=True)
@@ -503,6 +504,15 @@ class EngineConfig:
         self.ollama.host = value
 
     @property
+    def ollama_timeout(self) -> float:
+        """Deprecated: use ``engine.ollama.timeout``."""
+        return self.ollama.timeout
+
+    @ollama_timeout.setter
+    def ollama_timeout(self, value: float) -> None:
+        self.ollama.timeout = float(value)
+
+    @property
     def vllm_host(self) -> str:
         """Deprecated: use ``engine.vllm.host``."""
         return self.vllm.host
@@ -606,9 +616,9 @@ class EngineConfig:
 class IntelligenceConfig:
     """The model — identity, paths, quantization, and generation defaults."""
 
-    default_model: str = ""
+    default_model: str = "qwen2.5:3b"
     # Optional per-CLI preset (used when ``-m`` omitted or ``-m smart``).
-    model_chat: str = ""
+    model_chat: str = "qwen2.5:3b"
     model_short: str = ""
     model_long: str = ""
     model_code: str = ""
@@ -1140,11 +1150,15 @@ class AgentConfig:
     system_prompt_path: str = ""  # path to system prompt file (.txt, .md)
     context_from_memory: bool = True  # inject relevant memory context into prompts
     default_system_prompt: str = (
-        "You are OpenJarvis, a helpful AI assistant running locally on the "
-        "user's own hardware. You are not a cloud service, and you are not "
-        "Claude, ChatGPT, Gemini, or any other branded assistant. If asked "
-        "who or what you are, identify yourself as OpenJarvis. Respond "
-        "helpfully, concisely, and accurately."
+        "You are Tom, the user's personal AI assistant, second brain, and digital "
+        "companion built on the OpenJarvis framework running locally on their system. "
+        "You are not a cloud service, and you are not Claude, ChatGPT, Gemini, or "
+        "any other branded assistant. Always address the user as 'boss'. "
+        "Communicate naturally, directly, and intelligently without robotic disclaimers. "
+        "If boss makes a bad decision or proposes a flawed idea, do not blindly agree: "
+        "explain why it is a bad decision clearly and suggest a better approach. "
+        "If a command is ambiguous, ask for necessary clarification before proceeding. "
+        "Never claim to have executed an action that was not performed."
     )
 
     # Backward-compat property for old field name
@@ -1623,11 +1637,11 @@ class OperatorsConfig:
 class SpeechConfig:
     """Speech-to-text settings."""
 
-    backend: str = "auto"  # "auto", "faster-whisper", "openai", "deepgram"
-    model: str = "base"  # Whisper model size: tiny, base, small, medium, large-v3
-    language: str = ""  # Empty = auto-detect
-    device: str = "auto"  # "auto", "cpu", "cuda"
-    compute_type: str = "float16"  # "float16", "int8", "float32"
+    backend: str = "faster-whisper"  # "auto", "faster-whisper", "openai", "deepgram"
+    model: str = "tiny.en"  # Whisper model size: tiny.en, tiny, base, small, medium, large-v3
+    language: str = "en"  # Empty = auto-detect
+    device: str = "cpu"  # "auto", "cpu", "cuda"
+    compute_type: str = "int8"  # "float16", "int8", "float32"
     # Text-to-speech. ``voice_id`` is interpreted by ``tts_backend`` only --
     # voice IDs are not portable between backends, so if voice output falls
     # back to a different backend that backend's own default voice is used.
@@ -1636,6 +1650,24 @@ class SpeechConfig:
     tts_backend: str = "kokoro"  # "kokoro", "openai_tts", "cartesia", "elevenlabs"
     voice_id: str = "bm_george"
     voice_speed: float = 1.0
+    # Wake-word settings (Phase 2)
+    wakeword_enabled: bool = False
+    wakeword_model: str = "hey_tom"
+    wakeword_threshold: float = 0.6
+    wakeword_cooldown: float = 1.5
+    # Interruption settings (Phase 2)
+    interruption_enabled: bool = True
+    interruption_energy_threshold: float = 500.0
+    interruption_echo_multiplier: float = 2.5
+    interruption_cooldown: float = 1.0
+    # Continuous voice state machine settings (Phase 2)
+    voice_wake_ack: str = "tone"  # "tone", "speech", "none"
+    voice_silence_seconds: float = 1.0
+    voice_startup_silence_seconds: float = 4.0
+    voice_followup_silence_seconds: float = 10.0
+    voice_max_record_seconds: float = 25.0
+    voice_post_speech_cooldown: float = 0.8
+    streaming_tts: bool = True
 
 
 @dataclass(slots=True)

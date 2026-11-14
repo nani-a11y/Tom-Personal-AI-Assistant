@@ -21,6 +21,16 @@ from openjarvis.memory.store import (
     create_fact_store,
     load_configured_facts,
 )
+from openjarvis.memory.tom_memory import (
+    CATEGORY_ACTIVE_CONTEXT,
+    CATEGORY_EPISODIC,
+    CATEGORY_PROJECT,
+    CATEGORY_USER_PROFILE,
+    MemoryItem,
+    SensitiveMemoryError,
+    TomMemory,
+    get_tom_memory,
+)
 
 __all__ = [
     "Fact",
@@ -32,4 +42,12 @@ __all__ = [
     "create_fact_store",
     "load_configured_facts",
     "publish_completed_exchange",
+    "TomMemory",
+    "get_tom_memory",
+    "MemoryItem",
+    "SensitiveMemoryError",
+    "CATEGORY_USER_PROFILE",
+    "CATEGORY_PROJECT",
+    "CATEGORY_EPISODIC",
+    "CATEGORY_ACTIVE_CONTEXT",
 ]

@@ -12,7 +12,10 @@ import threading
 import time
 from pathlib import Path
 
-import tomlkit
+try:
+    import tomlkit
+except ModuleNotFoundError:
+    tomlkit = None  # type: ignore[assignment]
 
 from openjarvis.core.paths import get_config_dir
 from openjarvis.security.file_utils import secure_write_text
@@ -69,6 +72,7 @@ TOOL_CREDENTIALS: dict[str, list[str]] = {
     "xmpp": ["XMPP_JID", "XMPP_PASSWORD"],
     "feishu": ["FEISHU_APP_ID", "FEISHU_APP_SECRET"],
     "nostr": ["NOSTR_PRIVATE_KEY"],
+    "home_assistant": ["HASS_URL", "HASS_TOKEN"],
 }
 
 
@@ -91,6 +95,7 @@ OPTIONAL_TOOL_CREDENTIALS: dict[str, frozenset[str]] = {
     # Recent USD releases, the USD calendar and every catalogue are keyless;
     # the key unlocks other currencies, full history and FX rates.
     "fx_macro_data": frozenset({"FXMACRODATA_API_KEY"}),
+    "home_assistant": frozenset({"HASS_URL", "HASS_TOKEN"}),
 }
 
 
@@ -139,13 +144,18 @@ def _validate_credential_key(tool_name: str, key: str) -> None:
 
 
 def _write_credentials(creds: dict[str, dict[str, str]], path: Path) -> None:
-    document = tomlkit.document()
-    for section, kvs in creds.items():
-        table = tomlkit.table()
-        for key, value in kvs.items():
-            table.add(key, value)
-        document.add(section, table)
-    secure_write_text(path, tomlkit.dumps(document), mode=0o600, encoding="utf-8")
+    if tomlkit is not None:
+        document = tomlkit.document()
+        for section, kvs in creds.items():
+            table = tomlkit.table()
+            for key, value in kvs.items():
+                table.add(key, value)
+            document.add(section, table)
+        secure_write_text(path, tomlkit.dumps(document), mode=0o600, encoding="utf-8")
+    else:
+        import toml
+
+        secure_write_text(path, toml.dumps(creds), mode=0o600, encoding="utf-8")
 
 
 def save_credential(

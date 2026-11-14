@@ -23,6 +23,8 @@ def _get_backend(backend_key: str | None = None):
 
     # Ensure backends are registered
     import openjarvis.tools.storage  # noqa: F401
+    from openjarvis.tools.storage import register_builtin_storage_backends
+    register_builtin_storage_backends()
 
     if not MemoryRegistry.contains(key):
         raise click.ClickException(
@@ -166,29 +168,52 @@ def search(
         if hasattr(mem, "close"):
             mem.close()
 
-    if not results:
+    # Also search Tom persistent memory if available
+    tom_res = []
+    try:
+        from openjarvis.memory import get_tom_memory
+
+        tom_mem = get_tom_memory()
+        tom_res = tom_mem.retrieve(query_text, top_k=top_k)
+    except Exception:
+        tom_res = []
+
+    if not results and not tom_res:
         console.print("[yellow]No results found.[/yellow]")
         return
 
-    table = Table(title=f"Search: {query_text}")
-    table.add_column("#", style="dim", width=3)
-    table.add_column("Score", width=8)
-    table.add_column("Source", style="cyan")
-    table.add_column("Content")
+    if results:
+        table = Table(title=f"Search: {query_text}")
+        table.add_column("#", style="dim", width=3)
+        table.add_column("Score", width=8)
+        table.add_column("Source", style="cyan")
+        table.add_column("Content")
 
-    for i, r in enumerate(results, 1):
-        # Truncate content for display
-        preview = r.content[:200]
-        if len(r.content) > 200:
-            preview += "..."
-        table.add_row(
-            str(i),
-            f"{r.score:.4f}",
-            r.source or "-",
-            preview,
-        )
+        for i, r in enumerate(results, 1):
+            # Truncate content for display
+            preview = r.content[:200]
+            if len(r.content) > 200:
+                preview += "..."
+            table.add_row(
+                str(i),
+                f"{r.score:.4f}",
+                r.source or "-",
+                preview,
+            )
 
-    console.print(table)
+        console.print(table)
+
+    if tom_res:
+        tom_table = Table(title=f"Tom Long-Term Memory Results: {query_text}")
+        tom_table.add_column("#", style="dim", width=3)
+        tom_table.add_column("Score", width=8)
+        tom_table.add_column("Category", style="cyan", width=14)
+        tom_table.add_column("Key", style="bold", width=16)
+        tom_table.add_column("Content")
+        for i, tr in enumerate(tom_res, 1):
+            preview = tr.content[:150] + ("..." if len(tr.content) > 150 else "")
+            tom_table.add_row(str(i), f"{tr.score:.4f}", tr.category, tr.key, preview)
+        console.print(tom_table)
 
 
 def _get_fact_store():
@@ -205,38 +230,144 @@ def _get_fact_store():
 
 
 @memory.command(name="list")
-def list_facts() -> None:
-    """List durable facts captured by the automatic memory service."""
+@click.option(
+    "--category",
+    "-c",
+    default=None,
+    help="Filter by category (user_profile, project, episodic, active_context).",
+)
+def list_facts(category: str | None = None) -> None:
+    """List durable facts captured by automatic memory and Tom's persistent store."""
     console = Console()
+
+    # If Tom's long-term memory has items or a category filter was specified, display them
+    tom_items = []
+    try:
+        from openjarvis.memory import get_tom_memory
+
+        tom_mem = get_tom_memory()
+        tom_items = tom_mem.list_memories(category=category, limit=50)
+    except Exception:
+        tom_items = []
+
+    if tom_items:
+        title = f"Tom Persistent Memories ({len(tom_items)})"
+        if category:
+            title += f" [Category: {category}]"
+        t = Table(title=title)
+        t.add_column("ID", style="dim", width=12)
+        t.add_column("Category", style="cyan", width=14)
+        t.add_column("Key", style="bold", width=16)
+        t.add_column("Content")
+        t.add_column("Updated", style="dim", width=19)
+        for m in tom_items:
+            preview = m.content[:120] + ("..." if len(m.content) > 120 else "")
+            t.add_row(m.id, m.category, m.key, preview, m.to_dict()["updated_at_iso"])
+        console.print(t)
+        if category:
+            return
 
     store = _get_fact_store()
     facts = store.list()
-    if not facts:
+    if not facts and not tom_items:
         console.print("[yellow]No memory facts stored yet.[/yellow]")
         return
 
-    table = Table(title=f"Memory Facts ({len(facts)})")
-    table.add_column("#", style="dim", width=4)
-    table.add_column("Fact")
-    table.add_column("Source", style="cyan")
-    table.add_column("Trust")
-    any_quarantined = False
-    for i, fact in enumerate(facts, 1):
-        quarantined = not fact.trusted_for_recall
-        any_quarantined = any_quarantined or quarantined
-        trust_disp = (
-            "[red]⚠ quarantined[/red]"
-            if quarantined
-            else f"[green]{fact.trust or 'legacy'}[/green]"
+    if facts:
+        table = Table(title=f"Memory Facts ({len(facts)})")
+        table.add_column("#", style="dim", width=4)
+        table.add_column("Fact")
+        table.add_column("Source", style="cyan")
+        table.add_column("Trust")
+        any_quarantined = False
+        for i, fact in enumerate(facts, 1):
+            quarantined = not fact.trusted_for_recall
+            any_quarantined = any_quarantined or quarantined
+            trust_disp = (
+                "[red]⚠ quarantined[/red]"
+                if quarantined
+                else f"[green]{fact.trust or 'legacy'}[/green]"
+            )
+            table.add_row(str(i), fact.text, fact.source or "-", trust_disp)
+        console.print(table)
+        if any_quarantined:
+            console.print(
+                "[red]⚠ quarantined[/red] facts are retained for audit but excluded "
+                "from model recall because they may contain hostile input. Review "
+                "one and run [bold]jarvis memory trust <#>[/bold] to allow recall."
+            )
+
+
+@memory.command(name="remember")
+@click.argument("content")
+@click.option(
+    "--category",
+    "-c",
+    default="active_context",
+    type=click.Choice(["user_profile", "project", "episodic", "active_context"], case_sensitive=False),
+    help="Memory category pillar.",
+)
+@click.option("--key", "-k", default="", help="Optional identifier or topic key.")
+def remember_cmd(content: str, category: str, key: str) -> None:
+    """Store a persistent memory item."""
+    console = Console()
+    from openjarvis.memory import SensitiveMemoryError, get_tom_memory
+
+    try:
+        tom_mem = get_tom_memory()
+        mem_id = tom_mem.add_memory(
+            content=content,
+            category=category.lower(),
+            key=key,
+            source="cli.memory_remember",
         )
-        table.add_row(str(i), fact.text, fact.source or "-", trust_disp)
-    console.print(table)
-    if any_quarantined:
-        console.print(
-            "[red]⚠ quarantined[/red] facts are retained for audit but excluded "
-            "from model recall because they may contain hostile input. Review "
-            "one and run [bold]jarvis memory trust <#>[/bold] to allow recall."
-        )
+        console.print(f"[green]Stored memory {mem_id} [{category.lower()}]:[/green] {content}")
+    except SensitiveMemoryError as exc:
+        console.print(f"[red]Cannot store sensitive memory: {exc}[/red]")
+        raise SystemExit(1)
+
+
+@memory.command(name="update")
+@click.argument("memory_id")
+@click.argument("content")
+@click.option("--key", "-k", default=None, help="Optional updated key.")
+def update_cmd(memory_id: str, content: str, key: str | None) -> None:
+    """Update content and key of an existing memory item."""
+    console = Console()
+    from openjarvis.memory import SensitiveMemoryError, get_tom_memory
+
+    try:
+        tom_mem = get_tom_memory()
+        updated = tom_mem.update_memory(memory_id, content, key=key)
+        if updated:
+            console.print(f"[green]Updated memory {memory_id}.[/green]")
+        else:
+            console.print(f"[red]Memory {memory_id} not found.[/red]")
+            raise SystemExit(1)
+    except SensitiveMemoryError as exc:
+        console.print(f"[red]Update blocked: {exc}[/red]")
+        raise SystemExit(1)
+
+
+@memory.command(name="delete")
+@click.argument("memory_id")
+@click.option("--yes", "-y", is_flag=True, default=False, help="Skip confirmation.")
+def delete_cmd(memory_id: str, yes: bool) -> None:
+    """Delete a memory item by ID."""
+    console = Console()
+    from openjarvis.memory import get_tom_memory
+
+    tom_mem = get_tom_memory()
+    if not yes:
+        if not click.confirm(f"Delete memory {memory_id}?"):
+            console.print("[dim]Aborted.[/dim]")
+            return
+    deleted = tom_mem.delete_memory(memory_id)
+    if deleted:
+        console.print(f"[green]Deleted memory {memory_id}.[/green]")
+    else:
+        console.print(f"[red]Memory {memory_id} not found.[/red]")
+        raise SystemExit(1)
 
 
 @memory.command(name="trust")
@@ -278,21 +409,37 @@ def trust_fact(index: int) -> None:
     help="Skip the confirmation prompt.",
 )
 def clear(yes: bool) -> None:
-    """Remove all durable facts captured by the automatic memory service."""
+    """Remove all durable facts and persistent memories."""
     console = Console()
 
     store = _get_fact_store()
     count = store.count()
-    if count == 0:
+
+    try:
+        from openjarvis.memory import get_tom_memory
+
+        tom_mem = get_tom_memory()
+        tom_count = tom_mem.count()
+    except Exception:
+        tom_mem = None
+        tom_count = 0
+
+    total = count + tom_count
+    if total == 0:
         console.print("[yellow]No memory facts to clear.[/yellow]")
         return
 
     if not yes:
-        if not click.confirm(f"Remove all {count} stored memory fact(s)?"):
+        if not click.confirm(f"Remove all {total} stored memory fact(s)?"):
             console.print("[dim]Aborted.[/dim]")
             return
 
-    removed = store.clear()
+    removed = 0
+    if count > 0:
+        removed += store.clear()
+    if tom_mem is not None and tom_count > 0:
+        removed += tom_mem.clear_all_memories(confirm=True)
+
     console.print(f"[green]Cleared {removed} memory fact(s).[/green]")
 
 
@@ -328,6 +475,26 @@ def stats(backend: str | None) -> None:
                     f"{size_kb:.1f} KB",
                 )
             table.add_row("Database path", str(db_path))
+
+        # Add Tom Memory stats if available
+        try:
+            from openjarvis.memory import (
+                CATEGORY_ACTIVE_CONTEXT,
+                CATEGORY_EPISODIC,
+                CATEGORY_PROJECT,
+                CATEGORY_USER_PROFILE,
+                get_tom_memory,
+            )
+
+            tom_mem = get_tom_memory()
+            table.add_row("Tom SQLite DB", str(tom_mem.db_path))
+            table.add_row("Tom Memories (Total)", str(tom_mem.count()))
+            table.add_row("  - User Profile", str(tom_mem.count(CATEGORY_USER_PROFILE)))
+            table.add_row("  - Project", str(tom_mem.count(CATEGORY_PROJECT)))
+            table.add_row("  - Episodic", str(tom_mem.count(CATEGORY_EPISODIC)))
+            table.add_row("  - Active Context", str(tom_mem.count(CATEGORY_ACTIVE_CONTEXT)))
+        except Exception:
+            pass
 
         console.print(table)
     finally:

@@ -1,30 +1,66 @@
-# Roadmap
+# Roadmap & Project Specification
 
-## Current Focus Areas
+## Tom: Local-First Personal AI Assistant
 
-These are the areas where active development is happening and contributions are most impactful:
-
-- **Post-training data** — building datasets and training pipelines from execution traces to improve agent routing and tool selection
-- **Multi-model orchestration pipelines** — coordinating multiple models within a single query (e.g., small model for classification, large model for generation)
-- **Energy-aware routing** — using power consumption data from telemetry to optimize for energy efficiency alongside latency and quality
-- **Plugin ecosystem** — community-contributed engines, tools, and agents distributed as Python packages
-- **Federated memory** — memory backends that synchronize across devices
-- **LLM-guided spec search:** Frontier-driven harness learning — a frontier model analyzes your traces and proposes config improvements. See [user guide](../user-guide/llm-guided-spec-search.md) and [architecture](../architecture/learning.md#llm-guided-spec-search-frontier-driven-harness-learning).
+**Tom** is an autonomous, local-first personal AI assistant built on the OpenJarvis framework. Operating strictly on personal hardware with zero mandatory cloud dependencies, Tom provides an intelligent, secure, and privacy-preserving companion that lives directly on the user's system.
 
 ---
 
-## How to Get Involved
+## 1. Seven Essential Identity Features
 
-1. Browse the workstreams below for an item that interests you
-2. Check if a [GitHub issue](https://github.com/open-jarvis/OpenJarvis/issues) already exists for it — if not, [open one](https://github.com/open-jarvis/OpenJarvis/issues/new/choose)
-3. Comment **"take"** on the issue to get auto-assigned
-4. Read the [Contributing Guide](https://github.com/open-jarvis/OpenJarvis/blob/main/CONTRIBUTING.md) for development setup and PR process
+These seven core capabilities define Tom's foundational identity and behavioral contract:
+
+1. **Personal Identity & Personality**: Addresses the user as **"boss"**, communicates naturally with direct, honest opinions, and maintains professional, reliable demeanor without synthetic subservience or generic disclaimers.
+2. **Long-Term Memory**: Retains persistent recall of important conversations, personal preferences, architectural decisions, and ongoing projects across restarts, with full user visibility and control.
+3. **Intelligent Decision-Making**: Interprets user intent, plans complex multi-step tasks, and dynamically selects the most appropriate models and tools based on context, complexity, and available hardware resources.
+4. **Voice Intelligence**: Hands-free **"Hey Tom"** local wake-word detection, continuous conversational state loop (`WAKE_LISTEN` → `USER_LISTEN` → `TRANSCRIBE` → `THINK` → `EXECUTE` → `SPEAK` → `WAKE_LISTEN`), natural STT/TTS, and the immediate audio/generation interrupt command **"Tom, stop"**.
+5. **Task Execution**: Robust execution of reminders, calendar/cron scheduling, file management, terminal operations, coding workflows, and multi-step autonomous pipelines.
+6. **Situational Awareness**: Real-time temporal and environmental understanding — current time, date, active user activity, task execution status, and host system resource constraints (RAM, CPU, battery).
+7. **Privacy & Security**: Absolute local-first boundary enforcement, user-auditable and editable memory stores, mandatory permission gates for sensitive actions (destructive operations, terminal commands, network access), and secure local credential handling.
 
 ---
 
-## Workstreams
+## 2. Seven Approved Advanced Features (Long-Term Vision)
 
-OpenJarvis development is organized into **five independent workstreams**. Contributors can pick any track that matches their skills and interests — workstreams are designed to be worked on in parallel without blocking each other.
+Approved capabilities that define the advanced horizons of Tom's evolutionary roadmap:
+
+1. **Computer Vision**: Multimodal visual perception to understand images, desktop screenshots, document scans, and connected camera inputs using lightweight local vision models.
+2. **Computer Control**: Direct desktop interaction — clicking UI elements, typing, window management, and application workflow orchestration, guarded by strict confirmation gates and immediate abort safeguards.
+3. **Smart Environment**: Seamless integration with local smart-home protocols and automation systems (Home Assistant, local MQTT, smart plugs/lights).
+4. **Proactive Intelligence**: Autonomous background analysis to identify upcoming tasks, scheduling conflicts, approaching deadlines, and recommend useful actions before being asked.
+5. **Multi-Agent Intelligence**: Central orchestration coordinating specialized domain subagents:
+   - *Cybersecurity Agent*: Local vulnerability scanning, log auditing, network monitoring, and system hardening.
+   - *Programming Agent*: Code synthesis, refactoring, test execution, and repository maintenance.
+   - *Research Agent*: Deep multi-source document ingestion, cross-referencing, and synthesis.
+   - *Planning & System Admin Agents*: Architecture design and local system administration.
+6. **Personal Navigation**: Offline maps, route planning, location-aware assistance, commuting alerts, and travel itinerary coordination.
+7. **Predictive Assistance**: Behavioral pattern learning that identifies recurring user routines and prepares timely assistance while keeping all final execution decisions strictly under user control.
+
+---
+
+## 3. The 11-Phase Implementation Roadmap
+
+The development of Tom progresses through 11 disciplined, verifiable phases designed to honor local resource limits (8 GB RAM / CPU-only laptop):
+
+| Phase | Milestone / Focus | Status | Key Deliverables & Scope |
+|:-----:|:------------------|:------:|:-------------------------|
+| **Phase 1** | **Local Voice Foundation (Push-to-Talk)** | **Completed** | Faster-Whisper base int8 STT, Ollama `qwen2.5:3b`, Kokoro `bm_george` local TTS, `play_wav` audio output, unit test suite (`test_tom_voice.py`), and one-click launcher `run_tom.sh`. |
+| **Phase 2** | **Hands-Free Voice Intelligence & Wake Word** | **Completed** | Local "Hey Jarvis" wake-word detection (openWakeWord / ONNX), continuous voice state machine (`WAKE_LISTEN` → `USER_LISTEN` → `TRANSCRIBE` → `THINK` → `EXECUTE` → `SPEAK` → `WAKE_LISTEN`), sentence-streaming TTS with Kokoro, and asynchronous "Tom, stop" interruption monitor. |
+| **Phase 3** | **Core Identity & Persona Tuning** | **Completed** | Tom canonical persona prompt, addressing user as "boss", natural conversational tone, direct and honest opinions (rejecting bad decisions with better alternatives), ambiguity clarification, action honesty, and voice/text parity with comprehensive test suite (`test_tom_persona.py`). |
+| **Phase 4** | **Long-Term Memory & Context Continuity** | **Completed** | Local-first SQLite + FTS5 full-text BM25 memory architecture across 4 pillars (`user_profile`, `project`, `episodic`, `active_context`). Zero-dependency pure Python fallback for SQLite FTS5. Strict sensitive credential exclusion gate (blocking passwords/tokens). Upsert & deduplication semantics. Automatic pre-generation context injection within 2,048-token context ceiling. Voice state machine & text chat REPL parity with `/remember` and `/memory` CLI management commands. Comprehensive 22-test verification suite (`test_tom_memory.py`). |
+| **Phase 5** | **Situational Awareness & Temporal Context** | **Completed** | Real-time temporal reasoning (`DateTimeInfo`, relative date calculation, timezone/offset awareness, deadline tracking), safe read-only host metrics (`SystemHealth`: CPU, RAM, disk, battery, sanitized top processes), task & deadline integration with `SchedulerStore`, project continuity via `TomMemory` ("Where did we stop with Tom?"), compact briefing injection (<150 tokens) within 2,048-token context ceiling, deterministic fast-path query interception, voice state machine & text chat REPL parity (`/time`, `/system`, `/task`, `/status`), and 21-test verification suite (`test_situational_awareness.py`). |
+| **Phase 6** | **Task Execution & Local Automation** | **Completed** | Persistent background reminders (one-time, intervals, daily/weekly recurring, restart survival, missed reminder recovery, duplicate suppression, desktop `notify-send`), task lifecycle CRUD, execution tracking and run logging in SQLite `task_run_logs` preserving priority & deadlines, safe local file operations (list, read, mkdir, write, move, confirmation-gated delete, path traversal protection, sensitive credential blocking), controlled terminal execution (strict binary allowlist, dangerous pattern rejection, timeout enforcement, output capping, non-root enforcement), 3-tier permission model (`READ_ONLY`, `REVERSIBLE`, `DESTRUCTIVE`), voice/text parity with ambiguity clarification, CLI commands (`/remind`, `/file`, `/exec`, enhanced `/task`), and 29-test verification suite (`test_automation.py`). |
+| **Phase 7** | **Privacy, Security & Permission Guardrails** | **Completed** | Full local-first data protection, single source of truth credential exclusion across memory & logs (JWT, Anthropic, OpenAI, AWS, GitHub PATs, Stripe, SSH/PGP keys, DB URLs), memory inspection/update/deletion & FTS5 search index rebuild synchronization, narrow working-directory roots preventing ambient $HOME exposure, descriptor-relative filesystem TOCTOU protection (`dir_fd`, `O_NOFOLLOW`, `O_DIRECTORY`), Git `textconv` and external helper neutralization, untrusted content encapsulation (`<untrusted_content>`), hardened hands-free voice confirmation rejecting ambiguous/hesitant speech, and 10-test verification suite (`test_tom_phase7_guardrails.py`). |
+| **Phase 8** | **Multi-Agent Intelligence & Orchestration** | **Completed** | Central Tom Core coordinator, single-model sequential subagent execution (reusing Ollama `qwen2.5:3b`, `num_ctx=2048`), 3 specialist agents (`TomResearchAgent`, `TomCodingAgent`, `TomSystemAgent`), deterministic core services for Memory/Tasks/Security, minimal context handoff (<200 tokens), untrusted output containment (`<untrusted_content>`), exact-action confirmation for destructive actions, intermediate voice verbal acknowledgments, continuous cancellation monitor, CLI `/agents` command, and 24-test verification suite (`tests/orchestration/`). |
+| **Phase 9** | **Computer Vision & Multimodal Understanding** | **Next Priority** | Visual reasoning over screenshots, local webcam streams, document OCR, and diagram analysis using resource-friendly local vision models. |
+| **Phase 10** | **Computer Control & Desktop Automation** | Planned | GUI desktop automation (mouse clicking, keyboard typing, window switching) with human-in-the-loop permission prompts and instant cancel shortcuts. |
+| **Phase 11** | **Smart Environment, Personal Navigation & Predictive Assistance** | Planned | Local smart-home/IoT device control, offline map routing and travel planning, proactive conflict detection, and routine predictive assistance under user confirmation. |
+
+---
+
+## OpenJarvis Framework Research Workstreams
+
+OpenJarvis provides the underlying research engine for Tom. Framework development is organized into **five independent workstreams**:
 
 Every item carries a maturity tag:
 

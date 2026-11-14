@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Tom Voice Assistant
+GenericName=AI Voice Assistant
+Comment=Local Hands-Free AI Voice Assistant with Floating Overlay
+Icon=audio-input-microphone
+Exec=/home/kowshik/OpenJarvis/run_tom.sh --wake --overlay
+Path=/home/kowshik/OpenJarvis
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=tom;jarvis;voice;assistant;ai;speech;overlay;
+StartupNotify=false
+X-GNOME-Autostart-enabled=false

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import socket
+import threading
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Dict, List
 
@@ -73,14 +75,13 @@ def _is_control_token_only_args(raw_args: Any) -> bool:
 def _default_num_ctx() -> int:
     """Default context window (tokens). Override with ``JARVIS_NUM_CTX``.
 
-    Raised above Ollama's 4k default so an image (which costs many tokens)
-    plus a real conversation fit. 16k is comfortable for small models on a
-    typical consumer GPU.
+    Defaults to 2048 to prevent excessive RAM and compute consumption
+    on 8GB RAM CPU-only machines.
     """
     try:
-        return int(os.environ.get("JARVIS_NUM_CTX", "16384"))
+        return int(os.environ.get("JARVIS_NUM_CTX", "2048"))
     except ValueError:
-        return 16384
+        return 2048
 
 
 def _ollama_request_options(
@@ -119,22 +120,29 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         self,
         host: str | None = None,
         *,
-        timeout: float = 1800.0,
+        timeout: float | None = None,
     ) -> None:
         # Priority: explicit host (from config.toml) > OLLAMA_HOST env var > default
         if host is None:
             env_host = os.environ.get("OLLAMA_HOST")
             host = env_host or self._DEFAULT_HOST
         self._host = host.rstrip("/")
-        # Used by the shared async streaming plumbing (AsyncHTTPEngineMixin) so a
-        # wedged token read is bounded by ``timeout`` instead of hanging the
-        # single event loop for the httpx default.
-        self._timeout = timeout
+
+        if timeout is None:
+            env_timeout = os.environ.get("OLLAMA_TIMEOUT")
+            if env_timeout:
+                try:
+                    timeout = float(env_timeout)
+                except ValueError:
+                    timeout = 120.0
+            else:
+                timeout = 120.0
+        self._timeout = float(timeout)
         # Injection seam for tests: an ``httpx.MockTransport`` swapped in here drives
         # the async stream path with no real Ollama server. ``None`` in production so
         # httpx uses its default networking.
         self._async_transport: httpx.AsyncBaseTransport | None = None
-        self._client = httpx.Client(base_url=self._host, timeout=timeout)
+        self._client = httpx.Client(base_url=self._host, timeout=self._timeout)
         # Last stream usage — captured from Ollama's final chunk
         self._last_stream_usage: Dict[str, int] = {}
 
@@ -189,6 +197,168 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 payload["format"] = "json"
             elif isinstance(response_format, dict):
                 payload["format"] = "json"
+        # Active cancellation check and cancel-aware streaming path
+        cancellation_token = kwargs.get("cancellation_token")
+        if cancellation_token is not None and getattr(cancellation_token, "is_cancelled", False):
+            return {
+                "content": "",
+                "cancelled": True,
+                "finish_reason": "cancelled",
+                "usage": {"prompt_tokens": 0, "prompt_tokens_evaluated": 0, "completion_tokens": 0, "total_tokens": 0},
+                "model": model,
+            }
+
+        if cancellation_token is not None:
+            # Active cancellation-aware generation via streaming with socket abort watcher
+            payload["stream"] = True
+            content_chunks: List[str] = []
+            final_data: Dict[str, Any] = {}
+            stream_tool_calls: List[Dict[str, Any]] = []
+            interrupted = False
+
+            stream_client = httpx.Client(
+                base_url=self._host,
+                timeout=httpx.Timeout(self._timeout, connect=10.0),
+            )
+            resp_holder: List[Optional[httpx.Response]] = [None]
+            abort_watcher_done = threading.Event()
+
+            def _abort_on_cancel() -> None:
+                cancellation_event = getattr(cancellation_token, "_event", None)
+                if cancellation_event:
+                    while not abort_watcher_done.is_set():
+                        if cancellation_event.wait(timeout=0.02):
+                            break
+                else:
+                    while not abort_watcher_done.is_set():
+                        if getattr(cancellation_token, "is_cancelled", False):
+                            break
+                        abort_watcher_done.wait(timeout=0.02)
+
+                if getattr(cancellation_token, "is_cancelled", False) and not abort_watcher_done.is_set():
+                    # 1. Immediate socket SHUT_RDWR on any connections in pool
+                    try:
+                        transport = getattr(stream_client, "_transport", None)
+                        pool = getattr(transport, "_pool", None)
+                        if pool:
+                            for conn in getattr(pool, "_connections", []):
+                                c = getattr(conn, "_connection", None)
+                                if c:
+                                    ns = getattr(c, "_network_stream", None)
+                                    if ns:
+                                        s = getattr(ns, "_sock", None)
+                                        if s:
+                                            try:
+                                                s.shutdown(socket.SHUT_RDWR)
+                                                s.close()
+                                            except Exception:
+                                                pass
+                    except Exception:
+                        pass
+
+                    # 2. Close active response stream if open
+                    if resp_holder[0] is not None:
+                        try:
+                            resp_holder[0].close()
+                        except Exception:
+                            pass
+
+                    # 3. Close the stream client
+                    try:
+                        stream_client.close()
+                    except Exception:
+                        pass
+
+            watcher = threading.Thread(target=_abort_on_cancel, daemon=True)
+            watcher.start()
+
+            try:
+                with stream_client.stream("POST", "/api/chat", json=payload) as resp:
+                    resp_holder[0] = resp
+                    if resp.status_code == 400 and tools:
+                        payload.pop("tools", None)
+                        with stream_client.stream("POST", "/api/chat", json=payload) as retry_resp:
+                            resp = retry_resp
+                            resp_holder[0] = resp
+                    resp.raise_for_status()
+
+                    try:
+                        for line in resp.iter_lines():
+                            if getattr(cancellation_token, "is_cancelled", False):
+                                interrupted = True
+                                break
+                            if not line.strip():
+                                continue
+                            try:
+                                chunk = json.loads(line)
+                            except json.JSONDecodeError:
+                                continue
+
+                            msg = chunk.get("message", {}) or {}
+                            c = msg.get("content", "")
+                            if c:
+                                content_chunks.append(c)
+                            if msg.get("tool_calls"):
+                                stream_tool_calls.extend(msg["tool_calls"])
+                            if chunk.get("done", False):
+                                final_data = chunk
+                                break
+                    except (httpx.StreamClosed, httpx.ReadError, httpx.RequestError, OSError):
+                        interrupted = True
+            except (httpx.ConnectError, httpx.TimeoutException, httpx.ReadError, httpx.RequestError) as exc:
+                if getattr(cancellation_token, "is_cancelled", False):
+                    interrupted = True
+                else:
+                    raise EngineConnectionError(f"Ollama not reachable at {self._host}") from exc
+            except httpx.HTTPStatusError as exc:
+                body = exc.response.text[:500] if exc.response else ""
+                raise RuntimeError(f"Ollama returned {exc.response.status_code}: {body}") from exc
+            finally:
+                abort_watcher_done.set()
+                try:
+                    stream_client.close()
+                except Exception:
+                    pass
+
+            if interrupted or getattr(cancellation_token, "is_cancelled", False):
+                return {
+                    "content": "".join(content_chunks),
+                    "cancelled": True,
+                    "finish_reason": "cancelled",
+                    "usage": {
+                        "prompt_tokens": 0,
+                        "prompt_tokens_evaluated": 0,
+                        "completion_tokens": len(content_chunks),
+                        "total_tokens": len(content_chunks),
+                    },
+                    "model": model,
+                }
+
+            # Normal completion on cancel-aware stream
+            reported_prompt = final_data.get("prompt_eval_count", 0)
+            estimated_prompt = estimate_prompt_tokens(messages)
+            prompt_tokens = max(reported_prompt, estimated_prompt)
+            prompt_tokens_evaluated = (
+                reported_prompt if reported_prompt > 0 else prompt_tokens
+            )
+            completion_tokens = final_data.get("eval_count", len(content_chunks))
+            content = "".join(content_chunks)
+
+            res: Dict[str, Any] = {
+                "content": content,
+                "usage": {
+                    "prompt_tokens": prompt_tokens,
+                    "prompt_tokens_evaluated": prompt_tokens_evaluated,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": prompt_tokens + completion_tokens,
+                },
+                "model": final_data.get("model", model),
+                "finish_reason": final_data.get("done_reason") or "stop",
+            }
+            if stream_tool_calls:
+                res["tool_calls"] = stream_tool_calls
+            return res
+
         try:
             resp = self._client.post("/api/chat", json=payload)
             if resp.status_code == 400 and tools:

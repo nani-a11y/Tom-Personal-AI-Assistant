@@ -13,6 +13,131 @@ OpenJarvis is a research framework for studying on-device AI systems. Its archit
 
 ---
 
+## Tom: Central Intelligence System Architecture
+
+**Tom** is designed as a single, unified, local-first central intelligence system built on top of the OpenJarvis foundations. While OpenJarvis provides modular research primitives, Tom acts as the autonomous personal assistant that orchestrates these primitives into a continuous, cohesive, and secure user experience.
+
+```mermaid
+flowchart TD
+    User["User ('Boss')"]
+    UI["User Interface & Integrations<br/>(Voice Chat, CLI, Desktop GUI, Web)"]
+
+    subgraph CentralIntelligence["Tom: Central Intelligence System"]
+        Core["Tom Core<br/>(Central Reasoning, Intent & Multi-Step Decision-Making)"]
+        Voice["Voice Engine<br/>('Hey Tom' Wake Word, Faster-Whisper STT, Kokoro TTS, 'Tom, stop' Interrupt)"]
+        ModelOrch["AI Model Orchestration<br/>(Local Ollama qwen2.5:3b & Authorized Task Routing)"]
+        Memory["Long-Term Memory<br/>(Conversations, Preferences, Decisions, Projects, SQLite/FTS5)"]
+        Situational["Situational Awareness<br/>(Temporal Context, System Health, Tasks, Project Continuity)"]
+        Automation["Local Automation Engine<br/>(Background Reminders, Task Execution, Safe Files, Terminal Allowlist)"]
+        Security["Security & Permission Management<br/>(Local-First Boundary, 3-Tier Permission Gate, Safe Credentials)"]
+        AgentOrch["Agent Orchestration<br/>(Cybersecurity, Programming, Research, Planning, Sysadmin)"]
+        ToolsDevices["Tool & Device Integrations<br/>(Filesystem, Terminal, Scheduler, Vision, Desktop Control, Smart Home)"]
+    end
+
+    User <--> UI
+    UI <--> Voice
+    UI <--> Core
+    Voice <--> Core
+    Core <--> ModelOrch
+    Core <--> Memory
+    Core <--> Situational
+    Core <--> Automation
+    Automation <--> Security
+    Core <--> Security
+    Security <--> ToolsDevices
+    Core <--> AgentOrch
+    AgentOrch <--> ToolsDevices
+```
+
+### The 10 Architectural Subsystems
+
+1. **Tom Core (Central Reasoning & Decision-Making)**:
+   - Evaluates incoming voice, text, and multimodal requests.
+   - Interprets user intentions, breaks goals into multi-step execution plans, and maintains persona consistency (addressing the user as "boss", communicating with natural, honest, and professional judgment).
+   - Manages situational awareness (current time, date, context, system health, and task status).
+
+2. **AI Model Orchestration**:
+   - Manages inference engine selection dynamically based on query type, task complexity, and hardware limits.
+   - Defaults to local execution via Ollama (configured with `qwen2.5:3b` at 2048 context to protect the 8 GB RAM laptop envelope).
+   - Routes to authorized secondary models only when explicitly configured by the user.
+
+3. **Voice Engine**:
+   - Provides fully offline, continuous voice interaction.
+   - Includes local wake-word detection (**"Hey Tom"**) and speech recognition (Faster-Whisper `base` CPU int8).
+   - Speech synthesis via Kokoro TTS (`bm_george` British English voice at 24 kHz).
+   - Manages continuous conversation states (`WAKE_LISTEN` → `USER_LISTEN` → `TRANSCRIBE` → `THINK` → `EXECUTE` → `SPEAK` → `WAKE_LISTEN`).
+   - Asynchronous audio monitoring for the **"Tom, stop"** interrupt command to cancel playback and LLM stream immediately.
+
+4. **Long-Term Memory & Context Continuity**:
+   - Maintains durable continuity across sessions and system reboots via `openjarvis.memory.tom_memory`.
+   - Backed by zero-dependency local SQLite with FTS5 BM25 full-text indexing and sync triggers.
+   - Organized into **four core memory pillars**:
+     - *User Profile*: Preferences, communication style, tools, stable facts (`CATEGORY_USER_PROFILE`).
+     - *Project Memory*: Objectives, tech stack, progress, key architecture decisions, blockers (`CATEGORY_PROJECT`).
+     - *Episodic Memory*: Past conversations, lessons learned, troubleshooting episodes (`CATEGORY_EPISODIC`).
+     - *Active Context*: Current tasks, recent goals, ephemeral notes (`CATEGORY_ACTIVE_CONTEXT`).
+   - **Sensitive Credential Protection**: Automated filter rejecting API keys, passwords, bearer tokens, private keys, and DB connection strings with `SensitiveMemoryError`.
+   - **Upsert & Deduplication**: Prevents duplicate memory entries by upserting on key or identical content.
+   - **Dynamic Context Injection**: Sanitized FTS5 queries inject top-3 relevant facts formatted within a compact token ceiling (<350 tokens) to preserve the 2,048-token context ceiling.
+   - **Voice & CLI Management**: Full parity across hands-free voice loop (`"Tom, remember that..."`), chat REPL (`/remember`, `/memory`), and dedicated CLI subcommands (`jarvis memory remember`, `list`, `search`, `update`, `delete`, `clear`, `stats`).
+
+5. **Situational Awareness & Temporal Context**:
+   - Real-time environmental and temporal intelligence via `openjarvis.situational`.
+   - **Temporal Reasoning**: Local timezone-aware system clock queries (`DateTimeInfo`), day-of-week tracking, relative date resolution (today, tomorrow, yesterday, next week), and deadline countdowns.
+   - **System Health Monitoring**: Safe, read-only hardware introspection (`SystemHealth`) reporting OS release, CPU utilization %, RAM GB and %, Disk free space/%, battery percentage/status, and network connectivity.
+   - **Sanitized Process Inspection**: Read-only listing of top resource consumers strictly hiding CLI arguments and environment variables to prevent credential or token exposure.
+   - **Task & Deadline Awareness**: Direct integration with `SchedulerStore` (`~/.openjarvis/scheduler.db`) without redundant storage, tracking priority (high/medium/low), deadlines, and overdue states.
+   - **Project Continuity**: Direct integration with `TomMemory` (`category="project"`) answering "Where did we stop with Tom?" and tracking active objectives, blockers, and next steps.
+   - **Compact Briefing Injection**: Automatically injects a consolidated briefing (<150 tokens) into generation history, ensuring full awareness without exceeding context limits.
+   - **Deterministic Fast Path**: Deterministic zero-latency answers for direct factual queries ("what time is it?", "where did we stop with tom?", "how is the system doing?", "what's scheduled for tomorrow?").
+   - **Interface Parity**: Unified across continuous hands-free voice loop, push-to-talk, and CLI chat REPL with dedicated slash commands (`/time`, `/system`, `/task`, `/status`).
+
+6. **Task Execution & Local Automation**:
+   - Autonomous local execution subsystem via `openjarvis.automation`.
+   - **Background Reminders (`TomReminderService`)**: Persistent one-time, interval, and recurring daily/weekly schedules backed by SQLite `SchedulerStore`. Reliable delivery via desktop `notify-send` and in-process listeners. Atomic duplicate prevention and automatic recovery of missed reminders after downtime.
+   - **Task Lifecycle & Execution (`TomTaskExecutor`)**: Full CRUD support (create, list, update, complete, cancel, execute). Tracks run timestamps, duration, success/failure status, and execution notes in SQLite `task_run_logs` while preserving priority (`high`, `medium`, `low`) and deadlines.
+   - **Safe File Operations (`SafeFileOperations`)**: Controlled filesystem operations (`list`, `read`, `mkdir`, `write`, `move`, `delete`). Restricts access to permitted directories, blocks directory traversal (`..`), denies sensitive files (`.env`, `credentials`, `id_rsa`), and prevents silent overwrites.
+   - **Controlled Terminal Execution (`CommandExecutor`)**: Strict allowlist of safe development and system binaries (`ls`, `cat`, `grep`, `git`, `python3`, `npm`, etc.). Rejects dangerous patterns (`sudo`, `su`, fork bombs, piping to `sh`, root modification). Bounded timeouts and output size limits.
+   - **Three-Tier Permission Gate (`PermissionManager`)**:
+     - *`READ_ONLY`*: Safe inspection, executes automatically.
+     - *`REVERSIBLE`*: Safe state changes with audit logging.
+     - *`DESTRUCTIVE`*: File deletions, overwrites, or destructive commands strictly requiring explicit user confirmation before proceeding.
+   - **Ambiguity Detection & Parity (`AutomationIntentParser`)**: Detects ambiguous commands ("delete that file", "remind me later", "fix it") and asks targeted clarification questions. Full parity across CLI chat REPL (`/remind`, `/file`, `/exec`, enhanced `/task`) and hands-free voice state machine.
+
+7. **Agent Orchestration (`openjarvis.orchestration`)**:
+   - Central Tom Core coordinates specialized domain subagents with strict resource discipline:
+     - *`TomResearchAgent`*: Information gathering, document ingestion, verified evidence extraction, and synthesis using read-only tools.
+     - *`TomCodingAgent`*: Source code analysis, syntax checking, bug troubleshooting, patch suggestions, and test execution confined to `~/.openjarvis/workspace`.
+     - *`TomSystemAgent`*: Deep hardware diagnostics, load triage, and sanitized process inspection.
+   - **Deterministic Core Services**: Memory, tasks, reminders, and security remain deterministic Python services (`TomMemory`, `TomTaskExecutor`, `PermissionManager`), eliminating LLM hallucinations, token bloat, and prompt-injection security bypasses.
+   - **8 GB RAM Hardware Envelope**: Sequential subagent execution reusing the running `qwen2.5:3b` Ollama engine instance with strict 2,048-token context limits (`num_ctx=2048`) and zero concurrent model loading.
+   - **Security Quarantine**: Subagent outputs are encapsulated in `<untrusted_content>` tags, neutralising prompt injection delimiters before Tom Core synthesis.
+   - **Voice & CLI Parity**: Intermediate verbal acknowledgments ("Looking into that for you, boss..."), continuous "Tom, stop" interruption monitoring, and `/agents` CLI status inspection.
+
+8. **Tool and Device Integrations**:
+   - Central interface to local operating system resources and external hardware.
+   - Local tools: file management, safe terminal execution, task scheduling (`TaskScheduler`).
+   - Multimodal inputs: computer vision (screenshots, image analysis, webcam feeds).
+   - Desktop automation: computer control (clicks, typing, application management).
+   - Smart environment: local smart-home integrations (Home Assistant, MQTT).
+   - Personal navigation: offline routing, location-aware travel planning.
+
+9. **Security and Permission Management**:
+   - Enforces the strict local-first operating boundary with zero unauthorized cloud transmissions.
+   - **Three-Tier Permission Gate**: Strict categorization (`READ_ONLY`, `REVERSIBLE`, `DESTRUCTIVE`) with SHA-256 action fingerprinting and mandatory human-in-the-loop authorization for destructive operations.
+   - **Narrow Permitted Roots**: Disallows ambient default expansion to `$HOME` or system root when launched from user home directories.
+   - **Filesystem TOCTOU Protection**: Enforces descriptor-relative operations (`os.open` with `dir_fd` and `O_DIRECTORY | O_NOFOLLOW`) preventing intermediate symlink swap race conditions.
+   - **Git Tool Hardening**: Neutralizes external `textconv` filters and helper pagers via `-c diff.textconv=false`, `-c core.attributesFile=/dev/null`, and `--no-textconv`.
+   - **Prompt Injection & Untrusted Content Containment**: Encapsulates external web, file, tool, and terminal content in `<untrusted_content>` tags with strict instruction override prevention. Permission decisions reside strictly in trusted Python code.
+   - **Unified Credential Sanitization**: Prevents passwords, API keys (Anthropic, OpenAI, AWS, GitHub, Stripe), JWT tokens, and private keys from being stored in `TomMemory` or leaked in logs.
+   - **Voice Safety**: Rejects ambiguous, hesitant, or conflicting spoken confirmations before checking affirmative keywords.
+
+10. **User Interface and Platform Integrations**:
+   - Unified interface layer serving CLI voice/text chat (`run_tom.sh`, `python -m openjarvis.cli chat --voice`), desktop GUI (Tauri), and background daemons.
+   - Ensures conversational continuity regardless of whether accessed via terminal or graphical interface.
+
+---
+
 ## Primitive Descriptions
 
 ### Intelligence

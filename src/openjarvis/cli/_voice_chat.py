@@ -39,6 +39,9 @@ class VoiceSession:
     """Cache healthy speech backends for one interactive chat session."""
 
     def __init__(self, config: object | None = None) -> None:
+        from openjarvis.security.root_check import ensure_non_root
+
+        ensure_non_root("VoiceSession")
         self._config = config
         self._stt_resolved = False
         self._stt_backend: Any = None
@@ -175,6 +178,9 @@ def record_voice(
 
 def speak(text: str, console: Any, session: VoiceSession | None = None) -> None:
     """Synthesize and play text, reusing a healthy backend for the session."""
+    if not text or not text.strip():
+        return
+
     from openjarvis.speech.voice_io import play_wav
 
     active_session = session or VoiceSession()

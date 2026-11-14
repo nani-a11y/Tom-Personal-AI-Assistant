@@ -1,0 +1,21 @@
+[Unit]
+Description=Tom Local Voice Assistant (Hands-Free Wake + Overlay)
+Documentation=https://github.com/openjarvis/openjarvis
+After=graphical-session.target sound.target pipewire.service wireplumber.service
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+WorkingDirectory=/home/kowshik/OpenJarvis
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/home/kowshik/OpenJarvis/src
+Environment=OPENJARVIS_CONFIG=/home/kowshik/OpenJarvis/configs/openjarvis/config.toml
+Environment=QT_QPA_PLATFORM=wayland;xcb
+ExecStart=/home/kowshik/OpenJarvis/run_tom.sh --wake --overlay --quiet
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=10s
+KillMode=mixed
+
+[Install]
+WantedBy=graphical-session.target
