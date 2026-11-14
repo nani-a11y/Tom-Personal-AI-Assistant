@@ -98,9 +98,6 @@ class TestShellExecTool:
         assert "error_msg" in result.content
         assert "--- stderr ---" in result.content
 
-    @pytest.mark.skip(
-        reason="Rust backend has no timeout — Command::output() blocks",
-    )
     def test_timeout_exceeded(self):
         tool = ShellExecTool()
         result = tool.execute(command="sleep 60", timeout=1)
@@ -151,7 +148,6 @@ class TestShellExecTool:
         assert result.success is False
         assert "not a directory" in result.content
 
-    @pytest.mark.skip(reason="Rust backend inherits parent env — no env isolation")
     def test_env_clearing(self):
         """Verify that arbitrary env vars are NOT passed through."""
         marker = "OPENJARVIS_TEST_SECRET_12345"
@@ -164,9 +160,6 @@ class TestShellExecTool:
         finally:
             os.environ.pop(marker, None)
 
-    @pytest.mark.skip(
-        reason="Rust backend inherits parent env — no env_passthrough",
-    )
     def test_env_passthrough(self):
         """Verify that explicitly listed env vars ARE passed through."""
         marker = "OPENJARVIS_TEST_PASSTHROUGH_67890"
@@ -174,7 +167,10 @@ class TestShellExecTool:
         try:
             tool = ShellExecTool()
             result = tool.execute(
-                command=f"echo ${marker}",
+                command=(
+                    f"{shlex.quote(get_python_executable())} -c "
+                    f"\"import os; print(os.environ.get('{marker}', ''))\""
+                ),
                 env_passthrough=[marker],
             )
             assert result.success is True
@@ -214,7 +210,6 @@ class TestShellExecTool:
         assert result.success is True
         assert "Exit code: 42" in result.content
 
-    @pytest.mark.skip(reason="Rust backend has no output truncation")
     def test_max_output_truncation(self, tmp_path):
         """Stdout exceeding 100 KB is truncated."""
         tool = ShellExecTool()
@@ -458,3 +453,47 @@ class TestShellExecSecurityHardening:
         ):
             with pytest.raises(PermissionError, match="Root execution is prohibited"):
                 tool.execute(command="echo hi")
+
+    def test_timeout_terminates_child_and_background_grandchild(self, tmp_path):
+        """Verify that on timeout, the process group is terminated so background grandchildren do not survive."""
+        import time
+
+        pid_file = tmp_path / "grandchild.pid"
+        script = (
+            "import subprocess, time, sys; "
+            "p = subprocess.Popen(['sleep', '100']); "
+            f"open(r'{pid_file}', 'w').write(str(p.pid)); "
+            "time.sleep(100)"
+        )
+        tool = ShellExecTool()
+        result = tool.execute(
+            command=f"{shlex.quote(get_python_executable())} -c \"{script}\"",
+            timeout=1,
+        )
+        assert result.success is False
+        assert "timed out after 1 seconds" in result.content
+
+        # Wait up to 2 seconds for process group kill to take effect on the grandchild
+        assert pid_file.exists(), "Grandchild PID file was not created"
+        grandchild_pid = int(pid_file.read_text().strip())
+
+        is_dead = False
+        for _ in range(40):
+            try:
+                os.kill(grandchild_pid, 0)
+                time.sleep(0.05)
+            except ProcessLookupError:
+                is_dead = True
+                break
+
+        assert is_dead, f"Background grandchild PID {grandchild_pid} was not terminated by timeout process group kill"
+
+    def test_argument_vector_no_subshell_injection(self, tmp_path):
+        """Verify that shell metacharacters (; && || |) are treated as literal arguments and not subshell commands."""
+        probe_file = tmp_path / "subshell_probe.txt"
+        tool = ShellExecTool()
+        # In shell=True, the second command would execute and create probe_file.
+        # In shell=False, echo simply receives '; touch ...' as literal text arguments.
+        result = tool.execute(command=f"echo safe ; touch {probe_file}")
+        assert result.success is True
+        assert not probe_file.exists(), "Subshell command injection succeeded through shell metacharacters!"

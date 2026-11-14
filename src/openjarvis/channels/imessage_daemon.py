@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import signal
 import sqlite3
 import subprocess
@@ -25,6 +26,7 @@ logger = logging.getLogger(__name__)
 _DEFAULT_DB_PATH = str(Path.home() / "Library" / "Messages" / "chat.db")
 _POLL_INTERVAL = 5
 _PID_FILE = str(get_config_dir() / "imessage-agent.pid")
+_CHAT_IDENTIFIER_PATTERN = re.compile(r"^[+a-zA-Z0-9_.@:-]+$")
 
 
 def poll_new_messages(
@@ -65,15 +67,35 @@ def send_imessage(chat_identifier: str, message: str) -> bool:
     ``chat_identifier`` is the recipient handle:
       - phone number in E.164 format (e.g. ``+15551234567``)
       - or email address registered with iMessage
+      - or chat identifier handle (e.g. ``chat123``)
 
-    Internally addresses the recipient via the iMessage service's
-    ``participant`` lookup — the previous ``chat id "..."`` form
-    expected an internal chat handle (e.g. ``iMessage;-;+1555...``)
-    and silently failed on raw phone numbers, returning success while
-    no message was actually sent.
+    Validates and sanitizes chat_identifier and message to prevent AppleScript
+    injection attacks (newline manipulation, quotation breakout, or script commands).
     """
-    escaped = message.replace("\\", "\\\\").replace('"', '\\"')
-    escaped_target = chat_identifier.replace("\\", "\\\\").replace('"', '\\"')
+    if not chat_identifier or not isinstance(chat_identifier, str):
+        logger.error("Invalid chat_identifier: empty or not a string")
+        return False
+
+    clean_target = chat_identifier.strip()
+    # Reject newlines, carriage returns, control characters, quotes, or backslashes
+    if any(ord(c) < 32 or ord(c) == 127 for c in clean_target):
+        logger.error("Rejected chat_identifier containing control characters or line breaks: %r", clean_target)
+        return False
+
+    if not _CHAT_IDENTIFIER_PATTERN.match(clean_target):
+        logger.error("Rejected invalid chat_identifier format: %r", clean_target)
+        return False
+
+    # Sanitize message: strip dangerous ASCII control characters (< 32 except \n, \t)
+    clean_message = "".join(
+        c for c in (message or "")
+        if c in ("\n", "\t") or (ord(c) >= 32 and ord(c) != 127)
+    )
+    # Normalize carriage returns
+    clean_message = clean_message.replace("\r\n", "\n").replace("\r", "\n")
+
+    escaped = clean_message.replace("\\", "\\\\").replace('"', '\\"')
+    escaped_target = clean_target.replace("\\", "\\\\").replace('"', '\\"')
     script = (
         'tell application "Messages"\n'
         "  set targetService to 1st account whose service type = iMessage\n"

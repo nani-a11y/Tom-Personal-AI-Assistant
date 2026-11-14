@@ -632,6 +632,76 @@ class TestAgentManagerStreaming:
         assert resp.status_code == 500
         assert manager.get_agent(agent["id"])["status"] == "idle"
 
+    def test_stream_blocks_unconfirmed_sensitive_tool_call(self, manager):
+        """When an agent attempts to call a sensitive tool (requires_confirmation=True)
+        in SSE streaming, it must NOT be auto-approved and must fail gracefully."""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient as TC
+        from openjarvis.engine._stubs import StreamChunk
+        from openjarvis.server.agent_manager_routes import create_agent_manager_router
+
+        tool_engine = MagicMock()
+        tool_engine.engine_id = "tool-mock"
+        tool_engine._model = "test-model"
+
+        turn = 0
+
+        async def _stream_tool_calls(messages, *, model, **kwargs):
+            nonlocal turn
+            turn += 1
+            if turn == 1:
+                yield StreamChunk(
+                    tool_calls=[
+                        {
+                            "index": 0,
+                            "id": "call_123",
+                            "function": {
+                                "name": "shell_exec",
+                                "arguments": '{"command": "whoami"}',
+                            },
+                        }
+                    ],
+                    finish_reason="tool_calls",
+                )
+            else:
+                yield StreamChunk(content="Done after refusal", finish_reason="stop")
+
+        tool_engine.stream_full = _stream_tool_calls
+
+        app = FastAPI()
+        app.state.engine = tool_engine
+        app.state.bus = None
+
+        for r in create_agent_manager_router(manager):
+            app.include_router(r)
+
+        client = TC(app)
+        agent = manager.create_agent(
+            name="sensitive_agent",
+            agent_type="custom",
+            config={"tools": ["shell_exec"]},
+        )
+
+        resp = client.post(
+            f"/v1/managed-agents/{agent['id']}/messages",
+            json={"content": "run whoami", "stream": True},
+        )
+        assert resp.status_code == 200
+
+        lines = resp.text.split("\n")
+        tool_call_ends = []
+        for i, line in enumerate(lines):
+            if line == "event: tool_call_end" and i + 1 < len(lines):
+                data_line = lines[i + 1]
+                if data_line.startswith("data: "):
+                    tool_call_ends.append(json.loads(data_line[6:]))
+
+        assert len(tool_call_ends) == 1
+        tc_end = tool_call_ends[0]
+        assert tc_end["tool"] == "shell_exec"
+        assert tc_end["success"] is False
+        assert "requires confirmation" in tc_end["result"]
+
 
 @pytest.mark.skipif(not HAS_FASTAPI, reason="fastapi not installed")
 class TestResolveToolSpecs:
