@@ -135,3 +135,6 @@ oj-debug.*.json
 *.bak*
 *.bak_*
 
+# Synthetic wake-word dataset caches
+models/wakeword/synth_cache.pt
+

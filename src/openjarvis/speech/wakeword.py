@@ -17,6 +17,13 @@ from typing import Any, Callable, Deque, Dict, List, Optional, Union
 
 import numpy as np
 
+try:
+    import torch
+    import torch.nn as nn
+    HAS_TORCH = True
+except ImportError:
+    HAS_TORCH = False
+
 from openjarvis.speech.audio_stream import AudioStreamError
 
 logger = logging.getLogger(__name__)
@@ -221,6 +228,187 @@ class LocalHeyTomDetector:
         return score
 
 
+class HeyTomStreamingClassifier(nn.Module if HAS_TORCH else object):
+    """Convolutional neural network for streaming 'Hey Tom' wake-word detection."""
+
+    def __init__(self, n_mels: int = 40) -> None:
+        if not HAS_TORCH:
+            raise RuntimeError("PyTorch is required for HeyTomStreamingClassifier.")
+        super().__init__()
+        self.features = nn.Sequential(
+            nn.Conv2d(1, 24, kernel_size=(3, 3), padding=1),
+            nn.BatchNorm2d(24),
+            nn.ReLU(),
+            nn.MaxPool2d(kernel_size=(2, 2)),
+
+            nn.Conv2d(24, 32, kernel_size=(3, 3), padding=1),
+            nn.BatchNorm2d(32),
+            nn.ReLU(),
+            nn.MaxPool2d(kernel_size=(2, 2)),
+
+            nn.Conv2d(32, 48, kernel_size=(3, 3), padding=1),
+            nn.BatchNorm2d(48),
+            nn.ReLU(),
+            nn.AdaptiveAvgPool2d((8, 4)),
+        )
+        self.classifier = nn.Sequential(
+            nn.Linear(48 * 8 * 4, 96),
+            nn.ReLU(),
+            nn.Dropout(0.25),
+            nn.Linear(96, 1),
+        )
+
+    def forward(self, x: Any) -> Any:
+        f = self.features(x)
+        b = f.shape[0]
+        flat = f.view(b, -1)
+        return self.classifier(flat)
+
+    def predict_proba(self, x: Any) -> Any:
+        return torch.sigmoid(self.forward(x))
+
+
+class NeuralHeyTomDetector:
+    """Neural streaming detector for 'Hey Tom' using local PyTorch weights.
+
+    Extracts short-time log-mel filterbanks and computes streaming inference
+    using a compact convolutional network trained specifically on the 'Hey Tom' phrase.
+    """
+
+    def __init__(
+        self,
+        model_path: Optional[Union[str, Path]] = None,
+        sample_rate: int = SAMPLE_RATE,
+        threshold: float = 0.5,
+    ) -> None:
+        if not HAS_TORCH:
+            raise WakeWordError("PyTorch is required for NeuralHeyTomDetector.")
+
+        self.sample_rate = sample_rate
+        self.threshold = threshold
+        self.buffer_len = sample_rate  # 1.0 second sliding window
+        self._buffer: Deque[float] = deque(maxlen=self.buffer_len)
+
+        # Precompute Mel Filterbank
+        self._mel_fb = self._create_mel_filterbank(sr=sample_rate, n_fft=512, n_mels=40)
+        self._window_fn = torch.hann_window(400)
+
+        # Locate model weights
+        resolved_path = None
+        if model_path is not None:
+            candidate = Path(model_path)
+            if candidate.is_file():
+                resolved_path = candidate
+        else:
+            for sdir in DEFAULT_MODEL_DIRS:
+                candidate = sdir / "hey_tom_v0.1.pt"
+                if candidate.is_file():
+                    resolved_path = candidate
+                    break
+
+        if resolved_path is None or not resolved_path.is_file():
+            raise WakeWordError(f"Neural model weights 'hey_tom_v0.1.pt' not found in search paths: {DEFAULT_MODEL_DIRS}")
+
+        self.model_path = resolved_path
+        self.model = HeyTomStreamingClassifier(n_mels=40)
+        try:
+            state_dict = torch.load(self.model_path, map_location="cpu", weights_only=True)
+            self.model.load_state_dict(state_dict)
+            self.model.eval()
+            logger.info("NeuralHeyTomDetector: Loaded weights from %s", self.model_path)
+        except Exception as exc:
+            raise WakeWordError(f"Failed to load neural wake-word weights from {self.model_path}: {exc}") from exc
+
+    @staticmethod
+    def _create_mel_filterbank(
+        sr: int = 16000,
+        n_fft: int = 512,
+        n_mels: int = 40,
+        f_min: float = 80.0,
+        f_max: float = 7600.0,
+    ) -> torch.Tensor:
+        mel_min = 2595.0 * np.log10(1.0 + f_min / 700.0)
+        mel_max = 2595.0 * np.log10(1.0 + f_max / 700.0)
+        mel_points = np.linspace(mel_min, mel_max, n_mels + 2)
+        hz_points = 700.0 * (10.0 ** (mel_points / 2595.0) - 1.0)
+        bin_points = np.floor((n_fft + 1) * hz_points / sr).astype(int)
+
+        n_bins = n_fft // 2 + 1
+        filterbank = np.zeros((n_mels, n_bins), dtype=np.float32)
+        for m in range(n_mels):
+            b_left, b_center, b_right = bin_points[m], bin_points[m + 1], bin_points[m + 2]
+            if b_center > b_left:
+                filterbank[m, b_left:b_center] = (np.arange(b_left, b_center) - b_left) / (b_center - b_left)
+            if b_right > b_center:
+                filterbank[m, b_center:b_right] = (b_right - np.arange(b_center, b_right)) / (b_right - b_center)
+        return torch.tensor(filterbank, dtype=torch.float32)
+
+    def _extract_mel(self, audio_tensor: torch.Tensor) -> torch.Tensor:
+        if audio_tensor.dim() == 1:
+            audio_tensor = audio_tensor.unsqueeze(0)
+        stft = torch.stft(
+            audio_tensor,
+            n_fft=512,
+            hop_length=160,
+            win_length=400,
+            window=self._window_fn,
+            center=True,
+            pad_mode="reflect",
+            return_complex=True,
+        )
+        power = stft.abs() ** 2.0
+        mel_spec = torch.matmul(self._mel_fb, power)
+        log_mel = torch.log(mel_spec + 1e-6)
+        if log_mel.shape[-1] > 100:
+            log_mel = log_mel[..., :100]
+        elif log_mel.shape[-1] < 100:
+            pad_t = 100 - log_mel.shape[-1]
+            log_mel = torch.nn.functional.pad(log_mel, (0, pad_t))
+        log_mel = log_mel.transpose(-2, -1)
+        mean = log_mel.mean(dim=-2, keepdim=True)
+        std = log_mel.std(dim=-2, keepdim=True) + 1e-5
+        log_mel = (log_mel - mean) / std
+        return log_mel.unsqueeze(1)
+
+    def reset(self) -> None:
+        """Reset internal streaming buffer."""
+        self._buffer.clear()
+
+    def predict(self, chunk: Union[bytes, bytearray, np.ndarray]) -> float:
+        """Process an audio chunk and return wake-word probability."""
+        if isinstance(chunk, (bytes, bytearray)):
+            samples = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768.0
+        elif isinstance(chunk, np.ndarray):
+            if chunk.dtype == np.int16:
+                samples = chunk.astype(np.float32) / 32768.0
+            elif chunk.dtype in (np.float32, np.float64):
+                samples = np.clip(chunk, -1.0, 1.0).astype(np.float32)
+            else:
+                samples = chunk.astype(np.float32) / 32768.0
+            samples = np.squeeze(samples)
+        else:
+            raise TypeError(f"Unsupported audio chunk type: {type(chunk)!r}")
+
+        if len(samples) == 0:
+            return 0.0
+
+        self._buffer.extend(samples.tolist())
+        if len(self._buffer) < self.buffer_len:
+            return 0.0
+
+        cur_audio = np.array(list(self._buffer), dtype=np.float32)
+        rms = float(np.sqrt(np.mean(cur_audio**2)))
+        # Silence gating to conserve CPU
+        if rms < 0.003:
+            return 0.0
+
+        win_tensor = torch.tensor(cur_audio, dtype=torch.float32).unsqueeze(0)
+        with torch.no_grad():
+            mel = self._extract_mel(win_tensor)
+            prob = self.model.predict_proba(mel).item()
+        return float(prob)
+
+
 class WakeWordDetector:
     """Lightweight, streaming local wake-word detector supporting local and ONNX engines."""
 
@@ -233,18 +421,20 @@ class WakeWordDetector:
         model_dir: Optional[Union[str, Path]] = None,
         num_threads: int = 1,
         fallback_to_local: bool = True,
+        use_neural: bool = False,
         on_activation: Optional[Callable[[WakeActivationEvent], None]] = None,
     ) -> None:
         """Initialize the wake-word detector.
 
         Args:
-            wakeword_model: Wake-word identifier ("hey_tom", "tom", or ONNX model path).
+            wakeword_model: Wake-word identifier ("hey_tom", "neural_hey_tom", or ONNX model path).
             threshold: Activation threshold between 0.05 and 0.99.
             patience: Number of consecutive positive frames required to trigger.
             cooldown_seconds: Minimum time between consecutive detections.
-            model_dir: Optional directory containing ONNX models.
+            model_dir: Optional directory containing models.
             num_threads: CPU threads allocated to ONNX Runtime (default: 1).
-            fallback_to_local: If True, falls back to local engine if ONNX models not found.
+            fallback_to_local: If True, falls back to local engine if models not found.
+            use_neural: If True, uses the neural PyTorch engine when available.
             on_activation: Optional callback invoked when wake-word triggers.
         """
         self.threshold = float(np.clip(threshold, 0.05, 0.99))
@@ -262,6 +452,36 @@ class WakeWordDetector:
         self._consecutive_hits: int = 0
         self._last_trigger_time: float = 0.0
         self._last_score: float = 0.0
+
+        # Check if neural engine explicitly requested
+        if model_clean in ("neural_hey_tom", "neural") or use_neural:
+            try:
+                m_path = (Path(model_dir) / "hey_tom_v0.1.pt") if model_dir else None
+                self._local_detector = NeuralHeyTomDetector(
+                    model_path=m_path,
+                    sample_rate=SAMPLE_RATE,
+                    threshold=self.threshold,
+                )
+                self._use_local_engine = True
+                self.wakeword_model_name = "hey_tom"
+                self.engine_name = "neural_hey_tom"
+                logger.info("WakeWordDetector: Initialized with Neural 'Hey Tom' engine (PyTorch).")
+                return
+            except Exception as exc:
+                if not fallback_to_local and model_clean in ("neural_hey_tom", "neural"):
+                    raise WakeWordError(f"Failed to initialize Neural 'Hey Tom' engine: {exc}") from exc
+                logger.warning(
+                    "Neural 'Hey Tom' initialization failed (%s); falling back to local acoustic engine.",
+                    exc,
+                )
+                self._use_local_engine = True
+                self._local_detector = LocalHeyTomDetector(
+                    sample_rate=SAMPLE_RATE,
+                    threshold=self.threshold,
+                )
+                self.wakeword_model_name = "hey_tom"
+                self.engine_name = "local_hey_tom"
+                return
 
         # Check if local engine requested or appropriate
         if model_clean in ("hey_tom", "hey tom", "tom", "builtin", "local"):

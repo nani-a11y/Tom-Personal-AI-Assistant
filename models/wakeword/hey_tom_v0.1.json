@@ -1,0 +1,19 @@
+{
+  "model_name": "hey_tom_v0.1",
+  "architecture": "HeyTomStreamingClassifier (Conv2d + AdaptiveAvgPool(8,4) + Dense + CMVN)",
+  "input_format": "16kHz mono PCM, 40 log-mel filterbanks with CMVN, 101 frames (1.0s window)",
+  "parameters": 168913,
+  "file_size_kb": 668.4248046875,
+  "sha256": "07e9c7ee0e02b2964fa4a44dcc2c6ca91d1eab8263c24bf47f34dbc8cf8cf304",
+  "streaming_metrics": {
+    "positive_trials": 12,
+    "negative_trials": 27,
+    "recall": 0.0,
+    "specificity": 1.0,
+    "false_positive_rate": 0.0,
+    "pos_min_score": 0.010849937796592712,
+    "pos_median_score": 0.04051867313683033,
+    "pos_max_score": 0.1604677140712738,
+    "neg_max_score": 0.03882727026939392
+  }
+}
