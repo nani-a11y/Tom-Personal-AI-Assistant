@@ -637,7 +637,7 @@ class TestPhase9FullIntegration(unittest.TestCase):
 
     def test_production_state_machine_contains_no_mock_detection(self) -> None:
         """Verify state_machine.py has zero unittest.mock imports or MagicMock branch logic."""
-        sm_path = Path("/home/kowshik/OpenJarvis/src/openjarvis/speech/state_machine.py")
+        sm_path = Path(__file__).resolve().parents[2] / "src/openjarvis/speech/state_machine.py"
         content = sm_path.read_text(encoding="utf-8")
 
         self.assertNotIn("unittest.mock", content)

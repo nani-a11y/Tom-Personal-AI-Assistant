@@ -41,21 +41,21 @@ class TestPermissions(unittest.TestCase):
         self.pm = PermissionManager()
 
     def test_read_only_tier_auto_permitted(self) -> None:
-        dec = self.pm.evaluate(ActionType.FILE_READ, "/home/kowshik/test.txt")
+        dec = self.pm.evaluate(ActionType.FILE_READ, "/home/user/test.txt")
         self.assertEqual(dec.tier, ActionTier.READ_ONLY)
         self.assertTrue(dec.allowed)
         self.assertFalse(dec.needs_confirmation)
         self.assertTrue(self.pm.authorize(dec))
 
     def test_reversible_tier_auto_permitted(self) -> None:
-        dec = self.pm.evaluate(ActionType.DIR_CREATE, "/home/kowshik/Projects")
+        dec = self.pm.evaluate(ActionType.DIR_CREATE, "/home/user/Projects")
         self.assertEqual(dec.tier, ActionTier.REVERSIBLE)
         self.assertTrue(dec.allowed)
         self.assertFalse(dec.needs_confirmation)
         self.assertTrue(self.pm.authorize(dec))
 
     def test_destructive_action_requires_confirmation(self) -> None:
-        dec = self.pm.evaluate(ActionType.FILE_DELETE, "/home/kowshik/old.txt")
+        dec = self.pm.evaluate(ActionType.FILE_DELETE, "/home/user/old.txt")
         self.assertEqual(dec.tier, ActionTier.DESTRUCTIVE)
         self.assertTrue(dec.allowed)
         self.assertTrue(dec.needs_confirmation)

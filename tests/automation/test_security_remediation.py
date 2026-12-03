@@ -227,7 +227,7 @@ class TestFinding2ArgumentValidationAndRm(unittest.TestCase):
         self.assertFalse(res.success)
         self.assertIn("file://", res.error)
 
-        res2 = self.executor.execute("curl file://localhost/home/kowshik/.bashrc")
+        res2 = self.executor.execute("curl file://localhost/home/user/.bashrc")
         self.assertFalse(res2.success)
         self.assertIn("file://", res2.error)
 

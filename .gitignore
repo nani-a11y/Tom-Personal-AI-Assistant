@@ -135,6 +135,12 @@ oj-debug.*.json
 *.bak*
 *.bak_*
 
-# Synthetic wake-word dataset caches
+# Synthetic wake-word dataset caches & local audio/db artifacts
 models/wakeword/synth_cache.pt
+*.db-shm
+*.db-wal
+*.wav
+*.mp3
+*.ogg
+*.flac
 

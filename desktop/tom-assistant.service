@@ -6,12 +6,12 @@ PartOf=graphical-session.target
 
 [Service]
 Type=exec
-WorkingDirectory=/home/kowshik/OpenJarvis
+WorkingDirectory=%h/OpenJarvis
 Environment=PYTHONUNBUFFERED=1
-Environment=PYTHONPATH=/home/kowshik/OpenJarvis/src
-Environment=OPENJARVIS_CONFIG=/home/kowshik/OpenJarvis/configs/openjarvis/config.toml
+Environment=PYTHONPATH=%h/OpenJarvis/src
+Environment=OPENJARVIS_CONFIG=%h/OpenJarvis/configs/openjarvis/config.toml
 Environment=QT_QPA_PLATFORM=wayland;xcb
-ExecStart=/home/kowshik/OpenJarvis/run_tom.sh --wake --overlay --quiet
+ExecStart=%h/OpenJarvis/run_tom.sh --wake --overlay --quiet
 Restart=on-failure
 RestartSec=3s
 TimeoutStopSec=10s

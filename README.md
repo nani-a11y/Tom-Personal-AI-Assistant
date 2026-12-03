@@ -1,184 +1,213 @@
 <div align="center">
-  <img alt="OpenJarvis" src="assets/OpenJarvis_Horizontal_Logo.png" width="400">
 
-  <p><i>Personal AI, On Personal Devices.</i></p>
+# Tom / OpenJarvis
 
-  <p>
-    <a href="https://arxiv.org/abs/2605.17172"><img src="https://img.shields.io/badge/arXiv-2605.17172-b31b1b.svg" alt="arXiv"></a>
-    <a href="https://openjarvis.stanford.edu/"><img src="https://img.shields.io/badge/project-OpenJarvis-blue" alt="Project"></a>
-    <a href="https://open-jarvis.github.io/OpenJarvis/"><img src="https://img.shields.io/badge/docs-mkdocs-blue" alt="Docs"></a>
-    <img src="https://img.shields.io/badge/python-%3E%3D3.10-blue" alt="Python">
-    <img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License">
-    <a href="https://discord.gg/CMVBmDQ5Fj"><img src="https://img.shields.io/badge/discord-join-7289da?logo=discord&logoColor=white" alt="Discord"></a>
-    <a href="https://x.com/OpenJarvisAI"><img src="https://img.shields.io/badge/X-@OpenJarvisAI-black?logo=x&logoColor=white" alt="X / Twitter"></a>
-  </p>
+**Local-First Personal AI Assistant with Multi-Agent Orchestration, Voice Pipeline & Hardened Tool Execution**
+
+*Privacy-conscious, CPU-viable personal AI combining Faster-Whisper STT, Kokoro TTS, Ollama local LLMs, SQLite FTS5 memory, and Rust/PyO3 native acceleration.*
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Upstream: Apache-2.0](https://img.shields.io/badge/Upstream-Apache--2.0-lightgrey.svg)](LICENSE-APACHE-2.0)
+[![Python 3.10–3.13](https://img.shields.io/badge/Python-3.10--3.13-blue.svg)](https://www.python.org/)
+[![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-orange.svg)](https://www.rust-lang.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688.svg)](https://fastapi.tiangolo.com/)
+
+[Architecture](#architecture) • [Features](#features) • [Voice Pipeline](#voice-pipeline) • [Security](#security-architecture) • [Installation](#installation--configuration) • [Testing](#testing) • [Roadmap](#roadmap)
+
 </div>
 
 ---
 
-<div align="center">
-  <img alt="OpenJarvis demo reel" src="assets/openjarvis_demo_reel.webp" width="75%">
-</div>
+> [!IMPORTANT]
+> **Experimental Status Notice:** **Tom / OpenJarvis** is under active pre-release engineering. Core local inference, speech transcription/synthesis, SQLite memory, and security execution boundaries are implemented, while **"Hey Tom" hands-free wake-word recognition remains experimental and is NOT production-ready** for unattended daily use.
 
 ---
 
-> **[Documentation](https://open-jarvis.github.io/OpenJarvis/)**
->
-> **[Project Site](https://openjarvis.stanford.edu/)**
->
-> **[Paper](https://arxiv.org/abs/2605.17172)**
->
-> **[Leaderboard](https://open-jarvis.github.io/OpenJarvis/leaderboard/)**
->
-> **[Roadmap](https://open-jarvis.github.io/OpenJarvis/development/roadmap/)**
+## Overview & Vision
 
-## Why OpenJarvis?
+**Tom (OpenJarvis)** is a modular, local-first personal AI assistant designed to run on modest consumer hardware without requiring cloud-hosted inference for core voice and reasoning workflows.
 
-Personal AI agents are exploding in popularity, but nearly all of them still route intelligence through cloud APIs. Your "personal" AI continues to depend on someone else's server. At the same time, our [Intelligence Per Watt](https://www.intelligence-per-watt.ai/) research showed that local language models already handle 88.7% of single-turn chat and reasoning queries, with intelligence efficiency improving 5.3× from 2023 to 2025. The models and hardware are increasingly ready. What has been missing is the software stack to make local-first personal AI practical.
+Built upon the extensible [OpenJarvis](LICENSE-APACHE-2.0) foundation, Tom integrates:
+- **Local speech I/O** (Faster-Whisper STT + Kokoro TTS + PipeWire audio management)
+- **Local LLM reasoning** through Ollama (`qwen2.5:3b`, `llama3.2:3b`)
+- **Multi-agent orchestration** with specialized agent templates and managed-agent routes
+- **Persistent SQLite FTS5 memory** and RAM-pressure monitoring with hysteresis
+- **Defense-in-depth tool execution** with `shell=False` command boundaries, process-group isolation, and fail-closed human confirmation gates
 
-OpenJarvis is that stack. It is a framework for local-first personal AI, built around three core ideas: shared primitives for building on-device agents; evaluations that treat energy, FLOPs, latency, and dollar cost as first-class constraints alongside accuracy; and a learning loop that improves models using local trace data. The goal is simple: make it possible to build personal AI agents that run locally by default, calling the cloud only when truly necessary. OpenJarvis aims to be both a research platform and a production foundation for local AI, in the spirit of PyTorch.
+---
 
-## Installation
+## Features
 
-Pick your platform and run one command. Each installer handles [uv](https://docs.astral.sh/uv/), the Python venv, Ollama, and a starter model — about 3 minutes on broadband.
+| Category | Capability | Status | Details |
+| :--- | :--- | :---: | :--- |
+| **Voice & Wake-Word** | Streaming "Hey Tom" wake-word detection (`NeuralHeyTomDetector` + `LocalHeyTomDetector` fallback) | 🟡 **Experimental** | PyTorch CNN (`168,913` params) achieved 100% hard-negative rejection in synthetic streaming tests, but 41.7% unseen-speaker recall at `0.05` threshold. **Not production-ready.** |
+| **Speech-to-Text** | Offline transcription via Faster-Whisper (`base`, CPU `int8`) | 🟢 **Implemented** | Low-footprint local STT with pre-roll speech capture. |
+| **Text-to-Speech** | Local neural synthesis via Kokoro TTS (`bm_george`) | 🟢 **Implemented** | Includes prewarming and barge-in interruption support. |
+| **Local LLM Serving** | Offline inference via Ollama (`qwen2.5:3b`, `llama3.2:3b`) | 🟢 **Implemented** | Zero-cloud default; optional cloud adapters supported. |
+| **Multi-Agent Orchestration** | Task routing, specialist agent templates, and managed agents | 🟢 **Implemented** | Supports tool-calling loops and SSE streaming. |
+| **Memory Architecture** | SQLite FTS5 persistent memory with pure-Python fallback | 🟢 **Implemented** | Optional FAISS / BM25 / ColBERT memory extras available. |
+| **Resource Monitoring** | Memory-pressure monitoring with configurable hysteresis | 🟢 **Implemented** | Prevents state oscillation on 8 GB RAM hosts. |
+| **Tool & Automation** | Local command execution, desktop automation, and workflows | 🟢 **Implemented** | Guarded by `PermissionManager` and confirmation gates. |
+| **API & Server** | FastAPI + Uvicorn server with SSE streaming and auth middleware | 🟢 **Implemented** | Enforces `AuthMiddleware` and `CapabilityPolicy`. |
+| **Security Controls** | `shell=False` execution, process-group reaping, env sanitization | 🟢 **Implemented** | Audited to eliminate managed-agent confirmation bypasses. |
+| **Audio Recovery** | Teardown race fixes, circular pre-roll buffer, barge-in monitoring | 🟡 **Validation Ongoing** | Core race fixes verified; extended hot-plug stress tests pending. |
+| **Native Acceleration** | Rust workspace (`rust/crates/`) exposed via PyO3 (`openjarvis_rust`) | 🟢 **Implemented** | Modular crates for core, memory, security, and tools. |
 
-| Platform | One-liner |
-|---|---|
-| **macOS · Linux · WSL2** | `curl -fsSL https://open-jarvis.github.io/OpenJarvis/install.sh \| bash` |
-| **Native Windows** | `irm https://open-jarvis.github.io/OpenJarvis/install.ps1 \| iex` |
-| **Desktop GUI** | Download `.exe` / `.dmg` / `.deb` / `.rpm` / `.AppImage` from the [latest release](https://github.com/open-jarvis/OpenJarvis/releases) |
+---
 
-Then `jarvis` to start. The Rust extension and larger models continue downloading in the background; `jarvis doctor` shows status.
+## Architecture
 
-Platform-specific notes (WSL2 setup, native-Windows scheduled-task service, desktop prerequisites, manual / contributor install): see the [installation docs](https://open-jarvis.github.io/OpenJarvis/getting-started/install/).
-
-## Quick Start
-
-```bash
-jarvis                          # start chatting (default: chat-simple)
-jarvis gui                      # start the graphical browser interface
-jarvis init --preset <name> --force  # replace config with a starter preset
+```mermaid
+flowchart LR
+    U(["User"]) -->|"Voice / Text"| VI["Audio Capture &<br/>Wake-Word Gate"]
+    VI -->|"Pre-Rolled Audio"| STT["Speech-to-Text<br/>(Faster-Whisper)"]
+    STT -->|"Transcribed Query"| AO["Agent Orchestration<br/>& Context Memory"]
+    AO -->|"Inference"| LLM["Local LLM<br/>(Ollama)"]
+    AO -->|"Confirmed Action"| SEC["Security Gate<br/>(shell=False / Policy)"]
+    SEC -->|"Result"| AO
+    LLM -->|"Response Text"| TTS["Text-to-Speech<br/>(Kokoro TTS)"]
+    TTS -->|"Audio + Barge-In"| U
 ```
 
-`jarvis gui` starts the local API server and frontend, then opens the graphical
-chat interface in your default browser. It requires Node.js 22+ and is
-available from a source checkout; packaged desktop installers are available
-from the [latest release](https://github.com/open-jarvis/OpenJarvis/releases).
+### Subsystem Layout
 
-> Prefix `jarvis ...` with `uv run`, or `source .venv/bin/activate` first.
+- `src/openjarvis/speech/` — Audio streaming (`PipeWire`/PortAudio), `WakeWordDetector`, `NeuralHeyTomDetector`, `LocalHeyTomDetector`, Faster-Whisper STT, Kokoro TTS, and voice state machine.
+- `src/openjarvis/orchestration/` & `src/openjarvis/agents/` — Multi-agent orchestration, routing, and agent templates.
+- `src/openjarvis/prompt/` — System prompt builders (`builder.py`, `tom.py`).
+- `src/openjarvis/memory/` — SQLite FTS5 persistence (with pure-Python fallback) and optional vector/BM25 stores.
+- `src/openjarvis/security/` & `src/openjarvis/tools/` — `CommandExecutor(shell=False)`, credential stripping, taint/guardrail checks, and capability policies.
+- `src/openjarvis/server/` — FastAPI app, SSE managed-agent routes, and `AuthMiddleware`.
+- `rust/` — 17-crate Rust workspace compiled with `maturin` and `PyO3`.
 
-| Preset | What it does |
-|---|---|
-| `morning-digest-mac` / `morning-digest-linux` / `morning-digest-minimal` | Spoken daily briefing from email, calendar, health, news |
-| `deep-research` | Multi-hop research across indexed docs with citations |
-| `code-assistant` | Agent with code execution, file I/O, and shell access |
-| `scheduled-monitor` | Stateful agent on a schedule with memory |
-| `chat-simple` | Lightweight conversation, no tools |
+---
 
-Example:
+## Technology Stack
 
+| Layer | Technologies |
+| :--- | :--- |
+| **Languages** | Python (`>=3.10,<3.14`), Rust (`>=1.89`, PyO3 `0.29`) |
+| **Local LLMs** | Ollama (`qwen2.5:3b`, `llama3.2:3b`) |
+| **Speech & Audio** | Faster-Whisper, Kokoro TTS, PyTorch, PipeWire / PortAudio (`sounddevice`, `soundfile`) |
+| **API & Streaming** | FastAPI, Uvicorn, Pydantic v2, Server-Sent Events (SSE) |
+| **Storage** | SQLite (FTS5), optional FAISS / BM25 / ColBERT |
+| **Tooling & CI** | `uv`, `maturin`, `pytest`, `ruff`, `cargo clippy`, `bandit`, `pip-audit` |
+
+---
+
+## Agent Capabilities, Voice Pipeline & Memory
+
+- **Agent Capabilities:** Supports interactive CLI chat, voice hands-free/push-to-talk modes, managed agents over SSE, scheduled routines, and desktop automation governed by tiered permissions (`READ_ONLY`, `REVERSIBLE`, `DESTRUCTIVE`).
+- **Voice Pipeline:** Uses a circular pre-roll buffer (~320 ms) to preserve speech onset, calibrated RMS speech gating, and playback interruption monitoring so users can interrupt TTS output naturally.
+- **Local LLM Support:** Configured out of the box for Ollama (`http://127.0.0.1:11434`). Models are pulled separately by the user (`ollama pull qwen2.5:3b`, `ollama pull llama3.2:3b`).
+- **Memory Architecture:** Persists structured memory in SQLite with FTS5 full-text indexing and automatic pure-Python fallback when native extensions are absent, paired with a RAM-pressure monitor using hysteresis to avoid threshold flapping on 8 GB systems.
+
+---
+
+## Security Architecture
+
+Tom / OpenJarvis enforces fail-closed security boundaries across all local and API-driven execution paths:
+
+1. **Non-Shell Execution (`shell=False`):** `shell_exec` and `CommandExecutor` tokenize commands via `shlex.split` and execute argument vectors directly without `/bin/sh -c`, blocking subshell chaining and command injection.
+2. **Process-Group Isolation:** Child processes run in isolated sessions (`start_new_session=True`); timeouts terminate and reap the entire process group (`os.killpg`).
+3. **No Confirmation Bypasses:** Sensitive tools (`requires_confirmation=True`) fail closed when `confirm_callback` is missing—including in managed-agent SSE streaming routes.
+4. **Authentication & Capability Policies:** FastAPI routes support `AuthMiddleware` via `OPENJARVIS_API_KEY` and fine-grained `CapabilityPolicy` controls.
+5. **Channel & Input Hardening:** Desktop/messaging bridges validate handles and sanitize payloads before dispatch.
+
+See [SECURITY.md](SECURITY.md) for vulnerability reporting and security boundaries.
+
+---
+
+## Installation & Configuration
+
+### Prerequisites
+- **Python:** `3.10`–`3.13` (`3.12` or `3.13` recommended)
+- **Package Manager:** [`uv`](https://docs.astral.sh/uv/)
+- **Rust Toolchain:** `1.89+` (for building `openjarvis_rust`)
+- **Voice Extras (Linux):** `espeak-ng`, PortAudio/PipeWire development libraries, and [Ollama](https://ollama.com)
+
+### 1. Clone & Install Dependencies
 ```bash
-jarvis init --preset morning-digest-mac --force
-jarvis connect gdrive          # one OAuth covers Gmail / Calendar / Tasks
-jarvis digest --fresh          # generate and play your first briefing
+git clone https://github.com/nani-a11y/OpenJarvis.git
+cd OpenJarvis
+
+# Install core + dev + server dependencies
+uv sync --extra dev --extra server
+
+# Optional: install voice & desktop audio extras
+uv sync --extra dev --extra server --extra desktop --extra voice
+
+# Build the Rust/PyO3 native extension
+uv run maturin develop --manifest-path rust/crates/openjarvis-python/Cargo.toml
 ```
 
-Per-preset deep dives: [morning digest](https://open-jarvis.github.io/OpenJarvis/user-guide/morning-digest/) · [deep research](https://open-jarvis.github.io/OpenJarvis/user-guide/deep-research/) · [code assistant](https://open-jarvis.github.io/OpenJarvis/user-guide/code-assistant/) · [scheduled monitor](https://open-jarvis.github.io/OpenJarvis/user-guide/scheduled-monitor/) · [chat simple](https://open-jarvis.github.io/OpenJarvis/user-guide/chat-simple/) · or the full [quickstart guide](https://open-jarvis.github.io/OpenJarvis/getting-started/quickstart/).
-
-### Skills
-
-Skills teach agents how to better use tools and improve their reasoning. Every skill is a tool — agents discover them from a catalog and invoke them on demand.
-
+### 2. Pull Local Models (User-Obtained)
 ```bash
-# Install skills from public sources
-jarvis skill install hermes:arxiv
-jarvis skill sync hermes --category research
+ollama pull qwen2.5:3b
+ollama pull llama3.2:3b
+```
+*(Faster-Whisper and Kokoro TTS weights are fetched automatically from their official upstream repositories on first use; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).)*
 
-# Use skills with any agent
-jarvis ask "Use the code-explainer skill to explain this Python code: for i in range(5): print(i*2)"
-
-# Optimize skills from your trace history
-jarvis optimize skills --policy dspy
-
-# Benchmark the impact
-jarvis bench skills --max-samples 5 --seeds 42
+### 3. Configure Environment
+```bash
+cp .env.example .env
+# Edit .env and configs/openjarvis/config.toml as needed (never commit .env)
 ```
 
-Import from [Hermes Agent](https://github.com/NousResearch/hermes-agent) (~150 skills), [OpenClaw](https://github.com/openclaw/skills) (~13,700 community skills), or any GitHub repo. Skills follow the [agentskills.io](https://agentskills.io/specification) open standard.
+---
 
-See the [Skills User Guide](https://open-jarvis.github.io/OpenJarvis/user-guide/skills/) and [Skills Tutorial](https://open-jarvis.github.io/OpenJarvis/tutorials/skills-workflow/) for details.
+## Testing
 
-### Built-in Agents
+Run the offline Python test suite, linter, and Rust workspace checks:
 
-OpenJarvis ships with eight built-in agents across three execution modes (on-demand, scheduled, continuous):
+```bash
+# Lint & formatting
+uv run ruff check src/ tests/
+uv run ruff format --check src/ tests/
 
-| Agent | Type | What it does |
-|-------|------|-------------|
-| `morning_digest` | Scheduled | Daily briefing from email, calendar, health, news — with TTS audio |
-| `deep_research` | On-demand | Multi-hop research with citations across web and local docs |
-| `monitor_operative` | Continuous | Long-horizon monitoring with memory, compression, and retrieval |
-| `orchestrator` | On-demand | Multi-turn reasoning with automatic tool selection |
-| `native_react` | On-demand | ReAct (Thought-Action-Observation) loop agent |
-| `operative` | Continuous | Persistent autonomous agent with state management |
-| `native_openhands` | On-demand | CodeAct — generates and executes Python code |
-| `simple` | On-demand | Single-turn chat, no tools |
+# Python unit & integration tests (offline)
+uv run pytest tests/ -q -m "not live and not cloud and not hub"
 
-See the [User Guide](https://open-jarvis.github.io/OpenJarvis/user-guide/morning-digest/) and [Tutorials](https://open-jarvis.github.io/OpenJarvis/tutorials/) for detailed setup instructions.
+# Rust workspace lint & tests
+cd rust && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+```
 
-Full documentation — including Docker deployment, cloud engines, development setup, and tutorials — at **[open-jarvis.github.io/OpenJarvis](https://open-jarvis.github.io/OpenJarvis/)**.
+---
 
-## Community
+## Hardware Requirements & Development Baseline
 
-- **GitHub:** [github.com/open-jarvis/OpenJarvis](https://github.com/open-jarvis/OpenJarvis)
-- **Discord:** [discord.gg/CMVBmDQ5Fj](https://discord.gg/CMVBmDQ5Fj)
-- **X / Twitter:** [@OpenJarvisAI](https://x.com/OpenJarvisAI)
-- **Docs:** [open-jarvis.github.io/OpenJarvis](https://open-jarvis.github.io/OpenJarvis/)
+Engineering baselines were measured on CPU-only consumer hardware:
+- **CPU:** Intel Core i5-8265U (4C / 8T)
+- **RAM:** 8 GB
+- **GPU:** Intel UHD 620 (integrated; inference runs on CPU)
+- **OS / Audio:** Linux with PipeWire
+
+> **Performance Note:** End-to-end voice latency on CPU-only 8 GB hardware is substantial (tens of seconds per full LLM + TTS turn depending on prompt length). Faster CPUs or GPUs significantly improve responsiveness.
+
+---
+
+## Limitations & Roadmap
+
+### Current Limitations
+- **Experimental Wake-Word:** `NeuralHeyTomDetector` currently achieves 41.7% unseen-speaker recall in synthetic streaming evaluations and requires expanded multi-speaker training data before production use.
+- **CPU Latency:** Local 3B LLM inference on CPU-only 8 GB systems is not real-time conversational speed.
+- **Audio Device Hot-Swap:** Extended unattended soak testing and USB/Bluetooth audio device recovery validation are ongoing.
+
+### Roadmap
+- [ ] **Wake-Word Generalization:** Expand multi-speaker dataset diversity and evaluate pretrained speech embeddings.
+- [ ] **Concurrency & Stress Testing:** Validate overlapping API, tool, and voice workloads under 8 GB RAM limits.
+- [ ] **Memory & Audio Device Recovery:** Soak-test RAM pressure backpressure and PipeWire disconnect/reconnect recovery.
+- [ ] **Continuous Operation Validation:** Multi-hour unattended stability and leak testing.
+
+---
 
 ## Contributing
 
-We welcome contributions! See the [Contributing Guide](CONTRIBUTING.md) for incentives, contribution types, and the PR process.
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md) before opening a pull request.
 
-Quick start for contributors:
-
-```bash
-git clone https://github.com/open-jarvis/OpenJarvis.git
-cd OpenJarvis
-uv sync --extra dev
-uv run pre-commit install
-uv run pytest tests/ -v
-```
-
-Browse the [Roadmap](https://open-jarvis.github.io/OpenJarvis/development/roadmap/) for areas where help is needed. Comment **"take"** on any issue to get auto-assigned.
-
-## About
-
-OpenJarvis is part of [Intelligence Per Watt](https://www.intelligence-per-watt.ai/), a research initiative studying the intelligence efficiency of AI systems. The project is developed at [Hazy Research](https://hazyresearch.stanford.edu/) and the [Scaling Intelligence Lab](https://scalingintelligence.stanford.edu/) at [Stanford SAIL](https://ai.stanford.edu/).
-
-## Sponsors
-
-<p>
-  <a href="https://www.laude.org/">Laude Institute</a> &bull;
-  <a href="https://datascience.stanford.edu/marlowe">Stanford Marlowe</a> &bull;
-  <a href="https://cloud.google.com/">Google Cloud Platform</a> &bull;
-  <a href="https://lambda.ai/">Lambda Labs</a> &bull;
-  <a href="https://ollama.com/">Ollama</a> &bull;
-  <a href="https://research.ibm.com/">IBM Research</a> &bull;
-  <a href="https://hai.stanford.edu/">Stanford HAI</a>
-</p>
-
-## Citation
-```bibtex
-@misc{saadfalcon2026openjarvispersonalaipersonal,
-      title={OpenJarvis: Personal AI, On Personal Devices}, 
-      author={Jon Saad-Falcon and Avanika Narayan and Robby Manihani and Tanvir Bhathal and Herumb Shandilya and Hakki Orhun Akengin and Gabriel Bo and Andrew Park and Matthew Hart and Caia Costello and Chuan Li and Christopher Ré and Azalia Mirhoseini},
-      year={2026},
-      eprint={2605.17172},
-      archivePrefix={arXiv},
-      primaryClass={cs.LG},
-      url={https://arxiv.org/abs/2605.17172}, 
-}
-```
+---
 
 ## License
 
-[Apache 2.0](LICENSE)
+- **Tom / OpenJarvis Extensions & Additions:** Licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 nani-a11y`).
+- **Upstream OpenJarvis Base:** Licensed under the [Apache License 2.0](LICENSE-APACHE-2.0).
+- **Third-Party Packages & Models:** Governed by their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

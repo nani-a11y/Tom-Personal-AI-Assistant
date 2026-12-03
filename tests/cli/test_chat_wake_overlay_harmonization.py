@@ -207,7 +207,8 @@ class TestCliOptionsAndHarmonization:
 class TestRunTomLauncherScript:
     """Test run_tom.sh argument forwarding across invocation modes."""
 
-    launcher_path = Path("/home/kowshik/OpenJarvis/run_tom.sh")
+    repo_root = Path(__file__).resolve().parents[2]
+    launcher_path = repo_root / "run_tom.sh"
 
     def test_launcher_bash_syntax_valid(self) -> None:
         """run_tom.sh must pass bash -n syntax verification."""
@@ -220,7 +221,7 @@ class TestRunTomLauncherScript:
             [str(self.launcher_path), "--help"],
             capture_output=True,
             text=True,
-            cwd="/home/kowshik/OpenJarvis",
+            cwd=str(self.repo_root),
         )
         assert proc.returncode == 0
         assert "--wake" in proc.stdout
@@ -234,7 +235,7 @@ class TestRunTomLauncherScript:
             [str(self.launcher_path), "status"],
             capture_output=True,
             text=True,
-            cwd="/home/kowshik/OpenJarvis",
+            cwd=str(self.repo_root),
         )
         assert proc.returncode == 0
         assert "Tom Voice Assistant - Desktop & Service Status" in proc.stdout
@@ -247,7 +248,7 @@ class TestRunTomLauncherScript:
             [str(self.launcher_path), "stop"],
             capture_output=True,
             text=True,
-            cwd="/home/kowshik/OpenJarvis",
+            cwd=str(self.repo_root),
         )
         # Should inform that Tom is not currently running
         assert "Tom voice assistant is not currently running" in proc.stdout or proc.returncode == 0
@@ -258,7 +259,7 @@ class TestRunTomLauncherScript:
             [str(self.launcher_path), "--text", "--daemon"],
             capture_output=True,
             text=True,
-            cwd="/home/kowshik/OpenJarvis",
+            cwd=str(self.repo_root),
         )
         assert proc.returncode != 0
         assert "requires --wake or --overlay" in proc.stderr
