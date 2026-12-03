@@ -29,10 +29,11 @@ jobs:
           # Any future manual `X.Y.Z` release will outrank every `X.Y.Z.devN`
           # autotag — PEP 440 sorts dev releases strictly below the final.
           LATEST_RELEASE=$(git tag --list 'v[0-9]*' --merged HEAD \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
           if [[ -z "$LATEST_RELEASE" ]]; then
-            echo "::error::No release tag (vX.Y.Z) reachable from HEAD"
-            exit 1
+            echo "should_tag=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No release tag (vX.Y.Z) reachable from HEAD; skipping automatic development tagging until the first deliberate release."
+            exit 0
           fi
           BASE="${LATEST_RELEASE#v}"
           MAJOR=$(echo "$BASE" | cut -d. -f1)
@@ -42,12 +43,14 @@ jobs:
           BUILD=$(git rev-list --count HEAD)
           VERSION="${MAJOR}.${MINOR}.${NEXT_PATCH}.dev${BUILD}"
           TAG="v${VERSION}"
+          echo "should_tag=true" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "Computed ${TAG} (base=${BASE})"
 
       - name: Create and push tag
         id: tag
+        if: steps.version.outputs.should_tag == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
@@ -76,7 +79,7 @@ jobs:
       # exception, so we explicitly dispatch the downstream CD workflows here.
       # See: https://docs.github.com/en/actions/security-guides/automatic-token-authentication
       - name: Dispatch downstream workflows
-        if: steps.tag.outputs.created == 'true'
+        if: steps.version.outputs.should_tag == 'true' && steps.tag.outputs.created == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
