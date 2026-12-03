@@ -1,6 +1,6 @@
 [Unit]
-Description=Tom Local Voice Assistant (Hands-Free Wake + Overlay)
-Documentation=https://github.com/openjarvis/openjarvis
+Description=Tom Personal AI Assistant (Hands-Free Wake + Overlay)
+Documentation=https://github.com/nani-a11y/Tom-Personal-AI-Assistant
 After=graphical-session.target sound.target pipewire.service wireplumber.service
 PartOf=graphical-session.target
 

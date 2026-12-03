@@ -1,6 +1,6 @@
 # Third-Party Notices & Asset Attribution
 
-Tom / OpenJarvis builds upon open-source software and locally executed AI models. Original Tom extensions and repository additions are licensed under the [MIT License](LICENSE). Upstream and third-party components retain their original licenses below.
+Tom Personal AI Assistant builds upon open-source software and locally executed AI models. Original Tom extensions and repository additions are licensed under the [MIT License](LICENSE). Upstream and third-party components retain their original licenses below.
 
 ---
 
@@ -51,7 +51,7 @@ Tom / OpenJarvis builds upon open-source software and locally executed AI models
 
 ## 4. Models, Voice Assets & Datasets (User-Obtained)
 
-**Tom / OpenJarvis does NOT redistribute third-party LLM weights, Whisper weights, Kokoro voice checkpoints, or external training datasets.** Users obtain these assets directly from their official upstream sources:
+**Tom Personal AI Assistant does NOT redistribute third-party LLM weights, Whisper weights, Kokoro voice checkpoints, or external training datasets.** Users obtain these assets directly from their official upstream sources:
 
 | Asset | License | How to Obtain |
 | :--- | :--- | :--- |

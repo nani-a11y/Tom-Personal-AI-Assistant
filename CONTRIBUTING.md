@@ -1,6 +1,6 @@
-# Contributing to Tom / OpenJarvis
+# Contributing to Tom Personal AI Assistant
 
-Thank you for your interest in contributing to **Tom / OpenJarvis**! We welcome bug fixes, reliability improvements, tests, and documentation enhancements.
+Thank you for your interest in contributing to **Tom Personal AI Assistant**! We welcome bug fixes, reliability improvements, tests, and documentation enhancements.
 
 ---
 
@@ -20,8 +20,8 @@ All contributors and participants are expected to adhere to our [Code of Conduct
 
 ### 2. Fork and Clone
 ```bash
-git clone https://github.com/nani-a11y/OpenJarvis.git
-cd OpenJarvis
+git clone https://github.com/nani-a11y/Tom-Personal-AI-Assistant.git
+cd Tom-Personal-AI-Assistant
 ```
 
 ### 3. Setup Environment

@@ -1,6 +1,6 @@
 <div align="center">
 
-# Tom / OpenJarvis
+# Tom Personal AI Assistant
 
 **Local-First Personal AI Assistant with Multi-Agent Orchestration, Voice Pipeline & Hardened Tool Execution**
 
@@ -11,6 +11,7 @@
 [![Python 3.10–3.13](https://img.shields.io/badge/Python-3.10--3.13-blue.svg)](https://www.python.org/)
 [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-orange.svg)](https://www.rust-lang.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688.svg)](https://fastapi.tiangolo.com/)
+[![GitHub Repo](https://img.shields.io/badge/GitHub-Tom--Personal--AI--Assistant-181717.svg)](https://github.com/nani-a11y/Tom-Personal-AI-Assistant)
 
 [Architecture](#architecture) • [Features](#features) • [Voice Pipeline](#voice-pipeline) • [Security](#security-architecture) • [Installation](#installation--configuration) • [Testing](#testing) • [Roadmap](#roadmap)
 
@@ -19,15 +20,15 @@
 ---
 
 > [!IMPORTANT]
-> **Experimental Status Notice:** **Tom / OpenJarvis** is under active pre-release engineering. Core local inference, speech transcription/synthesis, SQLite memory, and security execution boundaries are implemented, while **"Hey Tom" hands-free wake-word recognition remains experimental and is NOT production-ready** for unattended daily use.
+> **Experimental Status Notice:** **Tom Personal AI Assistant** is under active pre-release engineering. Core local inference, speech transcription/synthesis, SQLite memory, and security execution boundaries are implemented, while **"Hey Tom" hands-free wake-word recognition remains experimental and is NOT production-ready** for unattended daily use.
 
 ---
 
 ## Overview & Vision
 
-**Tom (OpenJarvis)** is a modular, local-first personal AI assistant designed to run on modest consumer hardware without requiring cloud-hosted inference for core voice and reasoning workflows.
+**Tom Personal AI Assistant** is a modular, local-first personal AI assistant designed to run on modest consumer hardware without requiring cloud-hosted inference for core voice and reasoning workflows.
 
-Built upon the extensible [OpenJarvis](LICENSE-APACHE-2.0) foundation, Tom integrates:
+Built upon the extensible [OpenJarvis](LICENSE-APACHE-2.0) foundation, Tom Personal AI Assistant integrates:
 - **Local speech I/O** (Faster-Whisper STT + Kokoro TTS + PipeWire audio management)
 - **Local LLM reasoning** through Ollama (`qwen2.5:3b`, `llama3.2:3b`)
 - **Multi-agent orchestration** with specialized agent templates and managed-agent routes
@@ -105,7 +106,7 @@ flowchart LR
 
 ## Security Architecture
 
-Tom / OpenJarvis enforces fail-closed security boundaries across all local and API-driven execution paths:
+Tom Personal AI Assistant enforces fail-closed security boundaries across all local and API-driven execution paths:
 
 1. **Non-Shell Execution (`shell=False`):** `shell_exec` and `CommandExecutor` tokenize commands via `shlex.split` and execute argument vectors directly without `/bin/sh -c`, blocking subshell chaining and command injection.
 2. **Process-Group Isolation:** Child processes run in isolated sessions (`start_new_session=True`); timeouts terminate and reap the entire process group (`os.killpg`).
@@ -127,8 +128,8 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting and security boundari
 
 ### 1. Clone & Install Dependencies
 ```bash
-git clone https://github.com/nani-a11y/OpenJarvis.git
-cd OpenJarvis
+git clone https://github.com/nani-a11y/Tom-Personal-AI-Assistant.git
+cd Tom-Personal-AI-Assistant
 
 # Install core + dev + server dependencies
 uv sync --extra dev --extra server
@@ -208,6 +209,6 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and ou
 
 ## License
 
-- **Tom / OpenJarvis Extensions & Additions:** Licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 nani-a11y`).
+- **Tom Personal AI Assistant Extensions & Additions:** Licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 nani-a11y`).
 - **Upstream OpenJarvis Base:** Licensed under the [Apache License 2.0](LICENSE-APACHE-2.0).
 - **Third-Party Packages & Models:** Governed by their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,4 +1,4 @@
-name: CI
+name: Tom Personal AI Assistant CI
 
 on:
   push:

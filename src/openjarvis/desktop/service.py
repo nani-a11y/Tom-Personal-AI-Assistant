@@ -94,7 +94,7 @@ def generate_desktop_entry(
     return f"""[Desktop Entry]
 Type=Application
 Version=1.5
-Name=Tom Voice Assistant
+Name=Tom Personal AI Assistant
 GenericName=AI Voice Assistant
 Comment=Local Hands-Free AI Voice Assistant with Floating Overlay
 Icon={icon_name}
@@ -124,8 +124,8 @@ def generate_systemd_service(
     cfg_path = root / "configs" / "openjarvis" / "config.toml"
 
     return f"""[Unit]
-Description=Tom Local Voice Assistant (Hands-Free Wake + Overlay)
-Documentation=https://github.com/openjarvis/openjarvis
+Description=Tom Personal AI Assistant (Hands-Free Wake + Overlay)
+Documentation=https://github.com/nani-a11y/Tom-Personal-AI-Assistant
 After=graphical-session.target sound.target pipewire.service wireplumber.service
 PartOf=graphical-session.target
 
@@ -509,7 +509,7 @@ def print_tom_status(project_root: Optional[Path] = None) -> None:
     status = get_tom_status(project_root=project_root)
 
     print("=" * 60)
-    print("Tom Voice Assistant - Desktop & Service Status")
+    print("Tom Personal AI Assistant - Desktop & Service Status")
     print("=" * 60)
     if status["running"]:
         print(f"Status:            RUNNING (PID {status['pid']})")

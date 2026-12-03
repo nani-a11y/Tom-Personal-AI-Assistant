@@ -11,7 +11,7 @@
 
 ## Reporting a Vulnerability
 
-The Tom / OpenJarvis maintainers take security issues seriously—especially around local command execution, server authentication, and tool authorization.
+The Tom Personal AI Assistant maintainers take security issues seriously—especially around local command execution, server authentication, and tool authorization.
 
 **Please do NOT file a public GitHub issue for security vulnerabilities.**
 
@@ -27,7 +27,7 @@ Instead, please report vulnerabilities privately through **GitHub Private Vulner
 
 ## Security Architecture & Known Boundaries
 
-Tom / OpenJarvis implements defense-in-depth controls for local AI tool execution:
+Tom Personal AI Assistant implements defense-in-depth controls for local AI tool execution:
 
 - **Non-Shell Execution (`shell=False`):** `CommandExecutor` and `shell_exec` tokenize commands into argument vectors (`shlex.split`) without invoking `/bin/sh -c`, preventing subshell chaining and shell injection.
 - **Process-Group Isolation:** Subprocesses run in dedicated sessions (`start_new_session=True`) and are terminated/reaped at the process-group level on timeout.

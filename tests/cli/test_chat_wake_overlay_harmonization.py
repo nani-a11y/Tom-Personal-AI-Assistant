@@ -238,7 +238,7 @@ class TestRunTomLauncherScript:
             cwd=str(self.repo_root),
         )
         assert proc.returncode == 0
-        assert "Tom Voice Assistant - Desktop & Service Status" in proc.stdout
+        assert "Tom Personal AI Assistant - Desktop & Service Status" in proc.stdout
         assert "Desktop Launcher:" in proc.stdout
         assert "systemd Service:" in proc.stdout
 

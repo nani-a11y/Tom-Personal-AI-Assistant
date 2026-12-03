@@ -75,7 +75,7 @@ class TestDesktopPackagingAndAutostart(unittest.TestCase):
 
         self.assertIn("[Desktop Entry]", content)
         self.assertIn("Type=Application", content)
-        self.assertIn("Name=Tom Voice Assistant", content)
+        self.assertIn("Name=Tom Personal AI Assistant", content)
         self.assertIn(f"Exec={self.mock_launcher} --wake --overlay", content)
         self.assertIn(f"Path={self.mock_root}", content)
         self.assertIn("Categories=AudioVideo;Audio;", content)
@@ -93,7 +93,7 @@ class TestDesktopPackagingAndAutostart(unittest.TestCase):
         )
 
         self.assertIn("[Unit]", content)
-        self.assertIn("Description=Tom Local Voice Assistant", content)
+        self.assertIn("Description=Tom Personal AI Assistant", content)
         self.assertIn("After=graphical-session.target", content)
         self.assertIn("PartOf=graphical-session.target", content)
         self.assertIn("[Service]", content)

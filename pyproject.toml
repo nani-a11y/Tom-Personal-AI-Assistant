@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "OpenJarvis"
 dynamic = ["version"]
-description = "OpenJarvis — modular AI assistant backend with composable intelligence primitives"
+description = "Tom Personal AI Assistant — local-first personal AI assistant with multi-agent orchestration, local speech I/O, and Rust/PyO3 acceleration"
 readme = "README.md"
 # Upper bound: numpy 2.2.x (pinned transitively via datasets/pandas) ships no
 # cp314 Windows wheel, so under Python 3.14 uv would compile numpy from source
@@ -207,10 +207,10 @@ docs = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/open-jarvis/OpenJarvis"
-Documentation = "https://open-jarvis.github.io/OpenJarvis/"
-Repository = "https://github.com/open-jarvis/OpenJarvis"
-Issues = "https://github.com/open-jarvis/OpenJarvis/issues"
+Homepage = "https://github.com/nani-a11y/Tom-Personal-AI-Assistant"
+Documentation = "https://github.com/nani-a11y/Tom-Personal-AI-Assistant#readme"
+Repository = "https://github.com/nani-a11y/Tom-Personal-AI-Assistant"
+Issues = "https://github.com/nani-a11y/Tom-Personal-AI-Assistant/issues"
 
 [project.scripts]
 jarvis = "openjarvis.cli:main"
