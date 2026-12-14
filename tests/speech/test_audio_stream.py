@@ -140,6 +140,16 @@ class TestAudioStreamManager(unittest.TestCase):
         finally:
             manager.close()
 
+    def test_close_without_active_stream_skips_sounddevice_init(self):
+        """Idle close()/stop_playback() must not fail when PortAudio is unavailable."""
+        import sys
+        from unittest.mock import patch
+
+        manager = AudioStreamManager(input_sample_rate=16000, output_sample_rate=24000)
+        with patch.dict(sys.modules, {"sounddevice": None}):
+            manager.stop_playback()
+            manager.close()
+
 
 if __name__ == "__main__":
     unittest.main()
