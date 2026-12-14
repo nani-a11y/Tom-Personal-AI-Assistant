@@ -193,9 +193,12 @@ class TestDatabaseQueryTool:
         assert "42" in lines[2]
         assert "test" in lines[2]
 
-    def test_postgresql_url_without_psycopg2_gives_helpful_error(self):
+    def test_postgresql_url_without_psycopg2_gives_helpful_error(self, monkeypatch):
         """When db_url is provided but psycopg2 is not installed,
         the tool should return a helpful error message."""
+        import sys
+
+        monkeypatch.setitem(sys.modules, "psycopg2", None)
         tool = DatabaseQueryTool()
         result = tool.execute(
             query="SELECT 1",
