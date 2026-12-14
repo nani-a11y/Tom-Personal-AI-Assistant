@@ -13,6 +13,7 @@ concurrency:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -34,6 +35,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
 
@@ -60,8 +62,19 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Install system audio and media dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libportaudio2 ffmpeg pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1 || true
+          pactl load-module module-null-sink sink_name=dummy_sink || true
+          pactl load-module module-virtual-source source_name=dummy_source master=dummy_sink.monitor || true
+          pactl set-default-sink dummy_sink || true
+          pactl set-default-source dummy_source || true
+
       - name: Install dependencies
-        run: uv sync --extra dev --extra framework-comparison --extra server --extra inference-cloud
+        run: |
+          uv sync --extra dev --extra framework-comparison --extra server --extra inference-cloud --extra speech
+          uv pip install pytest-timeout pillow
 
       - name: Build Rust extension
         run: uv run maturin develop --manifest-path rust/crates/openjarvis-python/Cargo.toml
@@ -72,8 +85,9 @@ jobs:
         # -n auto fans the suite out across all runner cores via pytest-xdist.
         env:
           COVERAGE_CORE: sysmon
+          PYTHONFAULTHANDLER: "1"
         run: |
-          uv run pytest tests/ -n auto -q --tb=short -m "not live and not cloud and not hub" \
+          uv run --no-sync pytest tests/ -n auto -q --tb=short --timeout=60 -m "not live and not cloud and not hub" \
             --cov=openjarvis \
             --cov-report=term-missing \
             --cov-report=xml \

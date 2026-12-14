@@ -89,6 +89,7 @@ class TestStreamingTTSPipeline(unittest.TestCase):
 
     def setUp(self):
         self.audio_mgr = AudioStreamManager(input_sample_rate=16000, output_sample_rate=24000)
+        self.audio_mgr.play_pcm = MagicMock()
         self.tts_mock = MockTTSBackend()
         self.pipeline = StreamingTTSPipeline(
             audio_manager=self.audio_mgr,
@@ -156,6 +157,7 @@ class TestStateMachineStreamingTTS(unittest.TestCase):
 
     def setUp(self):
         self.audio_mgr = AudioStreamManager(input_sample_rate=16000, output_sample_rate=24000)
+        self.audio_mgr.play_pcm = MagicMock()
         self.wake_detector = MagicMock(spec=WakeWordDetector)
         self.wake_detector.detect.return_value = True
 

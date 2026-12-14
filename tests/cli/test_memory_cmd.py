@@ -160,10 +160,15 @@ def test_memory_stats_shows_count(tmp_path: Path, monkeypatch):
 
 
 def _patch_fact_store(monkeypatch, tmp_path: Path) -> LocalFactStore:
-    """Point ``jarvis memory list/clear`` at a temp fact store."""
+    """Point ``jarvis memory list/clear`` at isolated temp stores."""
     mod = importlib.import_module("openjarvis.cli.memory_cmd")
     store = LocalFactStore(tmp_path / "facts.jsonl")
     monkeypatch.setattr(mod, "_get_fact_store", lambda: store)
+
+    import openjarvis.memory as tom_mem_mod
+
+    tom_mem = tom_mem_mod.TomMemory(db_path=tmp_path / "tom_memory.db")
+    monkeypatch.setattr(tom_mem_mod, "get_tom_memory", lambda: tom_mem)
     return store
 
 

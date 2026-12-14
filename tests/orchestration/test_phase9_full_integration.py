@@ -162,6 +162,11 @@ class TestPhase9FullIntegration(unittest.TestCase):
         )
 
         # Mocked external boundary: Camera capture hardware
+        self._cam_dev_patcher = patch(
+            "openjarvis.vision.camera_capture.validate_camera_device",
+            return_value="/dev/video0",
+        )
+        self._cam_dev_patcher.start()
         self.sample_jpeg = _create_sample_jpeg_bytes(80, 80)
         self.mock_camera_backend = MockWebcamBackend(sample_bytes=self.sample_jpeg, name="mock_camera")
         self.camera_service = WebcamCaptureService(
@@ -186,6 +191,8 @@ class TestPhase9FullIntegration(unittest.TestCase):
         )
 
     def tearDown(self) -> None:
+        if hasattr(self, "_cam_dev_patcher"):
+            self._cam_dev_patcher.stop()
         try:
             self.approval_store.close()
         except Exception:

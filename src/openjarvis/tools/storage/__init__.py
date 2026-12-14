@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+
 # Always-available backend
 import openjarvis.tools.storage.sqlite  # noqa: F401
 
@@ -13,11 +15,6 @@ except ImportError:
 
 try:
     import openjarvis.tools.storage.faiss_backend  # noqa: F401
-except ImportError:
-    pass
-
-try:
-    import openjarvis.tools.storage.colbert_backend  # noqa: F401
 except ImportError:
     pass
 

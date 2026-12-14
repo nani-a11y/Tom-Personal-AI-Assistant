@@ -168,7 +168,8 @@ class TestTomVoiceStateMachine(unittest.TestCase):
     def test_full_cycle_step(self):
         """Verify complete WAKE -> LISTEN -> TRANSCRIBE -> THINK -> SPEAK cycle."""
         self.sm._running.set()
-        self.audio_mgr.start_recording()
+        self.audio_mgr.start_recording = MagicMock()
+        self.audio_mgr.play_pcm = MagicMock()
 
         # 1. Enqueue chunk for wake word
         self.audio_mgr._audio_queue.put(b"\x00" * 2048)

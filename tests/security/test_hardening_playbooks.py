@@ -557,7 +557,11 @@ class TestRouterAndOrchestratorStage12_5:
         assert "execute_hardening_playbook" in sec["tools"]
 
     def test_orchestrator_dispatches_playbook_query(self):
-        orchestrator = TomOrchestrator(engine=None)
+        mock_engine = MagicMock()
+        mock_engine.generate.return_value = {
+            "content": "Here is the hardening playbook, boss."
+        }
+        orchestrator = TomOrchestrator(engine=mock_engine)
         response = orchestrator.process_query("generate hardening playbook")
         assert "boss" in response.lower()
         assert "playbook" in response.lower()

@@ -21,6 +21,9 @@ import unittest
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
+
+pytest.importorskip("PyQt6")
 
 # Use offscreen platform for headless test execution
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
