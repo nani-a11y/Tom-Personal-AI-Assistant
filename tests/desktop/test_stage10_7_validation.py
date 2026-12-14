@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from openjarvis.automation.permissions import (
     HumanInteractiveToken,
     PermissionManager,
@@ -439,6 +441,7 @@ class TestStage107RealDesktopScenarios(unittest.TestCase):
         self.assertIn("ambiguous", res.message.lower())
         self.assertEqual(self.test_app.button_click_count, 0, "Must not click on ambiguous target")
 
+    @pytest.mark.live
     def test_scenario_launch_allowlisted_application(self) -> None:
         """Launch allowlisted application updates process tracker."""
         with patch("subprocess.Popen") as mock_popen, patch("shutil.which") as mock_which:

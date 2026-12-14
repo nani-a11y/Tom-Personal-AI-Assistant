@@ -24,6 +24,8 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from openjarvis.desktop.connection import (
     DEFAULT_MAX_RECONNECT_ATTEMPTS,
     DEFAULT_RECONNECT_BACKOFF_SEC,
@@ -42,6 +44,7 @@ from openjarvis.desktop.models import (
 )
 
 
+@pytest.mark.live
 class TestAtspiConnectionManagerLive(unittest.TestCase):
     """Live environment tests against real host AT-SPI2 accessibility bus."""
 
@@ -320,6 +323,7 @@ class TestAtspiConnectionManagerIsolated(unittest.TestCase):
 
     def test_unresponsive_dbus_endpoint_fails_closed(self) -> None:
         """Verify unreachable D-Bus address returned by GetAddress fails closed."""
+        pytest.importorskip("gi")
         with patch.dict(os.environ, {}, clear=True):
             if "AT_SPI_BUS_ADDRESS" in os.environ:
                 del os.environ["AT_SPI_BUS_ADDRESS"]

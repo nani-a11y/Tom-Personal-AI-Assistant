@@ -20,6 +20,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from openjarvis.automation.permissions import (
     ActionType,
     HumanInteractiveToken,
@@ -593,6 +595,7 @@ class TestOrchestratorDesktopIntegration(unittest.TestCase):
         self.assertIn("Editor - Document1", resp)
 
 
+@pytest.mark.live
 class TestLiveWaylandDesktopProbe(unittest.TestCase):
     """Empirical probe of live host GNOME Wayland desktop environment."""
 

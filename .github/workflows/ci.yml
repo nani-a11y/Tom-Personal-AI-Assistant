@@ -62,6 +62,9 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Install system audio and media dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libportaudio2 ffmpeg
+
       - name: Install dependencies
         run: |
           uv sync --extra dev --extra framework-comparison --extra server --extra inference-cloud --extra speech
