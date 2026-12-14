@@ -63,7 +63,11 @@ jobs:
           enable-cache: true
 
       - name: Install system audio and media dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libportaudio2 ffmpeg
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libportaudio2 ffmpeg pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1 || true
+          pactl load-module module-null-sink sink_name=dummy_sink || true
+          pactl load-module module-virtual-source source_name=dummy_source master=dummy_sink.monitor || true
 
       - name: Install dependencies
         run: |
