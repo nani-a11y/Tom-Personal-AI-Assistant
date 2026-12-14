@@ -13,6 +13,7 @@ concurrency:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -34,6 +35,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
 
@@ -72,6 +74,7 @@ jobs:
         # -n auto fans the suite out across all runner cores via pytest-xdist.
         env:
           COVERAGE_CORE: sysmon
+          PYTHONFAULTHANDLER: "1"
         run: |
           uv run pytest tests/ -n auto -q --tb=short -m "not live and not cloud and not hub" \
             --cov=openjarvis \

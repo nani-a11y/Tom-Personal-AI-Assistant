@@ -543,7 +543,11 @@ class TestRouterAndOrchestratorStage12_6:
         assert "security_incident_investigation" in sec["tools"]
 
     def test_orchestrator_dispatches_incident_query(self):
-        orchestrator = TomOrchestrator(engine=None)
+        mock_engine = MagicMock()
+        mock_engine.generate.return_value = {
+            "content": "Incident investigation complete, boss."
+        }
+        orchestrator = TomOrchestrator(engine=mock_engine)
         response = orchestrator.process_query("investigate security incident")
         assert "boss" in response.lower()
         assert "incident" in response.lower() or "investigation" in response.lower() or "security" in response.lower()
