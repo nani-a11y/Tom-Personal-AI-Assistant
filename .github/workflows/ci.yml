@@ -76,7 +76,7 @@ jobs:
           COVERAGE_CORE: sysmon
           PYTHONFAULTHANDLER: "1"
         run: |
-          uv run pytest tests/ -n auto -q --tb=short --timeout=60 -m "not live and not cloud and not hub" \
+          uv run --with pytest-timeout pytest tests/ -n auto -q --tb=short --timeout=60 -m "not live and not cloud and not hub" \
             --cov=openjarvis \
             --cov-report=term-missing \
             --cov-report=xml \
