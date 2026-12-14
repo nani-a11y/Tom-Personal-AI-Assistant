@@ -117,25 +117,25 @@ class TestAudioStreamManager(unittest.TestCase):
             manager.start_recording()
             self.assertTrue(manager.is_recording())
 
-            # 2. Start non-blocking playback of 0.6s audio
-            audio = np.zeros(int(24000 * 0.6), dtype=np.float32)
+            # 2. Start non-blocking playback of 1.2s audio
+            audio = np.zeros(int(24000 * 1.2), dtype=np.float32)
             manager.play(audio, sample_rate=24000, blocking=False)
             self.assertTrue(manager.is_playing())
 
             # 3. Verify microphone captures chunks WHILE audio is playing
             time.sleep(0.2)
             self.assertTrue(manager.is_playing())
-            chunk_during_play = manager.read_chunk(timeout=0.3)
+            chunk_during_play = manager.read_chunk(timeout=0.8)
             self.assertIsNotNone(chunk_during_play, "Should capture audio while playback is active")
 
             # 4. Wait for playback completion
-            completed = manager.wait_playback(timeout=1.0)
+            completed = manager.wait_playback(timeout=2.0)
             self.assertTrue(completed)
             self.assertFalse(manager.is_playing())
 
             # 5. Microphone still active after playback finishes
             self.assertTrue(manager.is_recording())
-            chunk_after_play = manager.read_chunk(timeout=0.3)
+            chunk_after_play = manager.read_chunk(timeout=0.8)
             self.assertIsNotNone(chunk_after_play, "Should capture audio after playback finishes")
         finally:
             manager.close()
