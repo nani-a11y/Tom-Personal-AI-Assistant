@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Callable, Dict, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from openjarvis.automation.permissions import HumanInteractiveToken, PermissionManager
 from openjarvis.core.types import ToolResult

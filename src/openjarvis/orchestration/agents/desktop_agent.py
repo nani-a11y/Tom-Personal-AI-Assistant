@@ -44,6 +44,7 @@ from openjarvis.desktop.models import (
     AmbiguousTargetError,
     ApplicationInfo,
     BooleanConfirmationRejectedError,
+    BoundingBox,
     CoordinateOutOfBoundsError,
     DesktopActionRequest,
     DesktopActionType,

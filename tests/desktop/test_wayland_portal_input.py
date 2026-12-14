@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import time
 import unittest
+from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import MagicMock, patch
 
 from openjarvis.automation.permissions import HumanInteractiveToken, PermissionManager

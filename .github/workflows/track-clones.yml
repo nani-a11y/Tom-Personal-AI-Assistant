@@ -15,65 +15,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          token: ${{ secrets.TRAFFIC_TOKEN }}
+          token: ${{ secrets.TRAFFIC_TOKEN || github.token }}
 
       - name: Fetch clone traffic
+        id: fetch
         env:
           GH_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
         run: |
-          gh api repos/${{ github.repository }}/traffic/clones > /tmp/traffic.json
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::notice::TRAFFIC_TOKEN secret is not configured; skipping clone traffic update."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api "repos/${{ github.repository }}/traffic/clones" > /tmp/traffic.json
+          echo "skip=false" >> "$GITHUB_OUTPUT"
 
       - name: Update accumulated data
-        run: |
-          python3 - <<'PYEOF'
-          import json
-          from datetime import datetime, timezone
-
-          # Load current traffic data from API
-          with open("/tmp/traffic.json") as f:
-              traffic = json.load(f)
-
-          # Load accumulated data
-          data_path = ".github/clone-stats/clone-data.json"
-          with open(data_path) as f:
-              accumulated = json.load(f)
-
-          daily = accumulated.get("daily", {})
-
-          # Merge new daily entries (keyed by date to avoid double-counting)
-          for entry in traffic.get("clones", []):
-              date_key = entry["timestamp"][:10]  # "2026-03-26"
-              daily[date_key] = entry["count"]  # total clones, not unique
-
-          # Recalculate total from all daily data
-          total = sum(daily.values())
-
-          # Update accumulated data
-          accumulated["daily"] = dict(sorted(daily.items()))
-          accumulated["total_clones"] = total
-          accumulated["last_updated"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-          with open(data_path, "w") as f:
-              json.dump(accumulated, f, indent=2)
-              f.write("\n")
-
-          # Update shields.io endpoint badge
-          badge = {
-              "schemaVersion": 1,
-              "label": "Git Clones",
-              "message": f"{total:,}",
-              "color": "green",
-              "namedLogo": "git"
-          }
-
-          with open(".github/clone-stats/badge.json", "w") as f:
-              json.dump(badge, f, indent=2)
-              f.write("\n")
-
-          print(f"Updated: {total:,} total clones across {len(daily)} days")
-          PYEOF
+        if: steps.fetch.outputs.skip != 'true'
+        run: python3 scripts/update_clone_stats.py /tmp/traffic.json
 
       - name: Commit and push
+        if: steps.fetch.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

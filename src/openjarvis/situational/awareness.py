@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from openjarvis.memory import TomMemory, get_tom_memory
 from openjarvis.situational.projects import TomProjectManager

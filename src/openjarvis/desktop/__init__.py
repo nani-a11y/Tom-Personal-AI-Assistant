@@ -23,7 +23,6 @@ from openjarvis.desktop.input_controller import (
     DesktopActionController,
     KEY_NAME_MAP,
     MockInputBackend,
-    PortalRemoteDesktopBackend,
     resolve_keysym,
 )
 from openjarvis.desktop.models import (
