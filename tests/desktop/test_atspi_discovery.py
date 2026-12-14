@@ -23,6 +23,7 @@ import concurrent.futures
 from datetime import datetime
 import time
 import unittest
+from typing import Any
 from unittest.mock import MagicMock, PropertyMock, patch
 
 from openjarvis.desktop.connection import AtspiConnectionManager

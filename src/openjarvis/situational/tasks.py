@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from openjarvis.core.config import DEFAULT_CONFIG_DIR, load_config
 from openjarvis.scheduler.store import SchedulerStore

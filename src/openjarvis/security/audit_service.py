@@ -17,7 +17,7 @@ import shutil
 import stat
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from openjarvis.core.paths import get_config_dir
 from openjarvis.security.credential_stripper import (

@@ -19,7 +19,7 @@ import socket
 import threading
 import time
 import wave
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Generator, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -29,6 +29,7 @@ from openjarvis.security.root_check import ensure_non_root
 from openjarvis.speech.audio_stream import AudioStreamError, AudioStreamManager
 from openjarvis.speech.interruption import (
     CancellationToken,
+    InterruptionError,
     InterruptionMonitor,
     calculate_rms,
     pcm_to_wav_bytes,

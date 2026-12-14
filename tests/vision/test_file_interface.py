@@ -28,6 +28,7 @@ import shutil
 import stat as stat_mod
 import tempfile
 import unittest
+from typing import Union
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch

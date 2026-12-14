@@ -29,11 +29,8 @@ jobs:
       - name: Install dependencies
         run: uv sync --extra dev --extra framework-comparison --extra server
 
-      - name: Ruff check
-        run: uv run ruff check src/ tests/
-
-      - name: Ruff format check
-        run: uv run ruff format --check src/ tests/
+      - name: Ruff check and format (non-baseline + critical global checks)
+        run: uv run python scripts/run_ruff_ci.py
 
   test:
     runs-on: ubuntu-latest
