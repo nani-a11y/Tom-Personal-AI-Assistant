@@ -1616,13 +1616,16 @@ class TestSafeImageFileInterface(unittest.TestCase):
         self.assertIsNotNone(created_file)
         self.assertTrue(created_file.exists())
 
-        # Now simulate path replacement: delete original and create a brand new file at the same path
+        # Create replacement file BEFORE unlinking the original so the filesystem
+        # cannot immediately reuse the freed inode number.
+        replacement_tmp = created_file.with_suffix(".replacement")
+        replacement_tmp.write_text("UNRELATED_NEW_FILE_CONTENTS", encoding="utf-8")
+
+        # Now simulate path replacement: delete original and move replacement into place
         original_unlink = Path.unlink
         original_unlink(created_file)
         self.assertFalse(created_file.exists())
-
-        # Create replacement file at the same path with different content/inode
-        created_file.write_text("UNRELATED_NEW_FILE_CONTENTS", encoding="utf-8")
+        replacement_tmp.replace(created_file)
         self.assertTrue(created_file.exists())
 
         # Attempt retry cleanup: must detect inode mismatch, refuse to delete, and preserve tracking

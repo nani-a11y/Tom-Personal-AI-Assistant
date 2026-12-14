@@ -69,6 +69,7 @@ class TestModelSwitchBranches:
     def test_resolve_falls_back_to_discovered_model(self) -> None:
         cfg = JarvisConfig()
         cfg.intelligence.default_model = ""
+        cfg.intelligence.model_chat = ""
         eng = MagicMock()
         with (
             patch(
@@ -164,6 +165,7 @@ class TestChatPickerIntegration:
         engine.generate.return_value = {"content": "ok"}
         cfg = JarvisConfig()
         cfg.intelligence.default_model = "gpt-4o-mini"
+        cfg.intelligence.model_chat = ""
         with (
             patch("openjarvis.cli.chat_cmd.load_config", return_value=cfg),
             patch("openjarvis.engine.get_engine", return_value=("cloud", engine)),
@@ -197,6 +199,7 @@ class TestChatPickerIntegration:
         engine = MagicMock()
         cfg = JarvisConfig()
         cfg.intelligence.default_model = "gpt-4o-mini"
+        cfg.intelligence.model_chat = ""
         with (
             patch("openjarvis.cli.chat_cmd.load_config", return_value=cfg),
             patch("openjarvis.engine.get_engine", return_value=("cloud", engine)),

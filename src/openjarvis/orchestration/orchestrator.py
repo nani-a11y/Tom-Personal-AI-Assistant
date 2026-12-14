@@ -996,6 +996,16 @@ class TomOrchestrator:
 
         return self._ensure_boss_address(res_text)
 
+    def _build_gen_kwargs(
+        self, cancellation_token: Optional[CancellationToken] = None
+    ) -> Dict[str, Any]:
+        opts = dict(getattr(self, "_engine_options", None) or {})
+        if "num_ctx" not in opts and getattr(self.engine, "name", "") == "ollama":
+            opts["num_ctx"] = 2048
+        if cancellation_token:
+            opts["cancellation_token"] = cancellation_token
+        return opts
+
     def _handle_direct_dialogue(
         self,
         user_text: str,
@@ -1053,11 +1063,7 @@ class TomOrchestrator:
             if not self.engine:
                 return "My inference engine is currently offline, boss."
 
-            gen_kwargs: Dict[str, Any] = {
-                "num_ctx": 2048,
-            }
-            if cancellation_token:
-                gen_kwargs["cancellation_token"] = cancellation_token
+            gen_kwargs = self._build_gen_kwargs(cancellation_token)
 
             res = self.engine.generate(
                 messages,
@@ -1132,11 +1138,7 @@ class TomOrchestrator:
             if not self.engine:
                 return f"I completed the {specialist_name} task, boss, but my language engine is offline."
 
-            gen_kwargs: Dict[str, Any] = {
-                "num_ctx": 2048,
-            }
-            if cancellation_token:
-                gen_kwargs["cancellation_token"] = cancellation_token
+            gen_kwargs = self._build_gen_kwargs(cancellation_token)
 
             res = self.engine.generate(
                 messages,

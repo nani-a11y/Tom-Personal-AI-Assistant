@@ -15,6 +15,7 @@ from openjarvis.core.config import JarvisConfig
 
 def test_variant_preset_long() -> None:
     cfg = JarvisConfig()
+    cfg.intelligence.model_chat = ""
     cfg.intelligence.model_long = "devstral:q4"
     assert variant_preset_model(cfg, "long") == "devstral:q4"
     assert variant_preset_model(cfg, "chat") == ""
@@ -74,6 +75,7 @@ def test_preset_chat_variant() -> None:
 def test_resolve_returns_empty_when_nothing_found() -> None:
     cfg = JarvisConfig()
     cfg.intelligence.default_model = ""
+    cfg.intelligence.model_chat = ""
     eng = MagicMock()
     with (
         patch("openjarvis.engine.discover_engines", return_value=[]),
