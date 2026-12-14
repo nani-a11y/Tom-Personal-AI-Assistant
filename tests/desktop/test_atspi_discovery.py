@@ -26,6 +26,8 @@ import unittest
 from typing import Any
 from unittest.mock import MagicMock, PropertyMock, patch
 
+import pytest
+
 from openjarvis.desktop.connection import AtspiConnectionManager
 from openjarvis.desktop.discovery import (
     DEFAULT_MAX_DEPTH,
@@ -561,6 +563,7 @@ class TestAtspiDiscoveryIsolated(unittest.TestCase):
             self.assertLess(t1 - t0, 0.45, f"Timeout took too long ({t1 - t0:.2f}s), indicating worker blocked shutdown.")
 
 
+@pytest.mark.live
 class TestAtspiDiscoveryLive(unittest.TestCase):
     """Live environment tests executed against real host GNOME Wayland desktop."""
 

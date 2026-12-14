@@ -63,7 +63,9 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --extra dev --extra framework-comparison --extra server --extra inference-cloud
+        run: |
+          uv sync --extra dev --extra framework-comparison --extra server --extra inference-cloud --extra speech
+          uv pip install pytest-timeout pillow
 
       - name: Build Rust extension
         run: uv run maturin develop --manifest-path rust/crates/openjarvis-python/Cargo.toml
@@ -76,7 +78,7 @@ jobs:
           COVERAGE_CORE: sysmon
           PYTHONFAULTHANDLER: "1"
         run: |
-          uv run --with pytest-timeout pytest tests/ -n auto -q --tb=short --timeout=60 -m "not live and not cloud and not hub" \
+          uv run --no-sync pytest tests/ -n auto -q --tb=short --timeout=60 -m "not live and not cloud and not hub" \
             --cov=openjarvis \
             --cov-report=term-missing \
             --cov-report=xml \

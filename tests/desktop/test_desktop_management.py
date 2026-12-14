@@ -26,6 +26,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+
+import pytest
 import tempfile
 import time
 import unittest
@@ -434,6 +436,7 @@ class TestSafeAppLauncherIsolated(unittest.TestCase):
         self.assertFalse(self.tracker.get(9999999).is_running)
 
 
+@pytest.mark.live
 class TestDesktopManagementLive(unittest.TestCase):
     """Live environment tests executed against real host GNOME Wayland desktop."""
 
