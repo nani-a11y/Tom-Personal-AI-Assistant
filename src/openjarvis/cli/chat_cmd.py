@@ -1312,6 +1312,7 @@ def chat(
                 orchestrator = get_tom_orchestrator()
                 orchestrator.engine = engine
                 orchestrator.model = model
+                orchestrator._engine_name = engine_name
                 orchestrator._engine_options = dict(engine_kwargs)
 
                 cli_confirm = None

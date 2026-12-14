@@ -1000,7 +1000,14 @@ class TomOrchestrator:
         self, cancellation_token: Optional[CancellationToken] = None
     ) -> Dict[str, Any]:
         opts = dict(getattr(self, "_engine_options", None) or {})
-        if "num_ctx" not in opts and getattr(self.engine, "name", "") == "ollama":
+        engine_name = getattr(self, "_engine_name", "") or getattr(self.engine, "name", "")
+        if "num_ctx" not in opts and engine_name not in (
+            "cloud",
+            "openai",
+            "anthropic",
+            "google",
+            "litellm",
+        ):
             opts["num_ctx"] = 2048
         if cancellation_token:
             opts["cancellation_token"] = cancellation_token

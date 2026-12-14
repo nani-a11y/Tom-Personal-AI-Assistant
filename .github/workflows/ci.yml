@@ -68,6 +68,8 @@ jobs:
           pulseaudio --start --exit-idle-time=-1 || true
           pactl load-module module-null-sink sink_name=dummy_sink || true
           pactl load-module module-virtual-source source_name=dummy_source master=dummy_sink.monitor || true
+          pactl set-default-sink dummy_sink || true
+          pactl set-default-source dummy_source || true
 
       - name: Install dependencies
         run: |
