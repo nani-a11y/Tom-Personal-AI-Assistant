@@ -39,9 +39,7 @@ from openjarvis.security.prompt_guard import wrap_untrusted_content
 logger = logging.getLogger(__name__)
 
 # Strict, hard-coded allowlist enforced at registration and invocation time.
-TOM_MCP_ALLOWED_TOOLS = frozenset(
-    {"tom_status", "tom_search_memory", "tom_ask"}
-)
+TOM_MCP_ALLOWED_TOOLS = frozenset({"tom_status", "tom_search_memory", "tom_ask"})
 TOM_MCP_SERVER_NAME = "tom-personal-ai-assistant"
 
 # Phase 1 contract bounds
@@ -226,13 +224,9 @@ class TomMCPSecurityContext:
         if not text:
             return text
         if self.boundary_guard is None:
-            raise TomMCPError(
-                "SECURITY_BLOCKED", "BoundaryGuard is not configured."
-            )
+            raise TomMCPError("SECURITY_BLOCKED", "BoundaryGuard is not configured.")
         try:
-            scanned = self.boundary_guard.scan_outbound(
-                text, destination=destination
-            )
+            scanned = self.boundary_guard.scan_outbound(text, destination=destination)
         except (SecurityBlockError, RuntimeError) as exc:
             raise TomMCPError("SECURITY_BLOCKED", mask_local_paths(str(exc))) from exc
         stripped = self.stripper.strip(scanned)
@@ -243,9 +237,7 @@ class TomMCPSecurityContext:
         text = message
         if self.boundary_guard is not None:
             try:
-                text = self.boundary_guard.scan_outbound(
-                    text, destination="mcp:error"
-                )
+                text = self.boundary_guard.scan_outbound(text, destination="mcp:error")
             except (SecurityBlockError, RuntimeError):
                 return "Operation blocked by security policy."
         return mask_local_paths(self.stripper.strip(text))
@@ -616,10 +608,14 @@ def run_tom_ask(
 
         cfg = load_config()
         preferred = (
-            getattr(cfg.intelligence, "preferred_engine", "")
-            or getattr(cfg.engine, "default", "")
-            or ""
-        ).strip().lower()
+            (
+                getattr(cfg.intelligence, "preferred_engine", "")
+                or getattr(cfg.engine, "default", "")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
         provider = (getattr(cfg.intelligence, "provider", "") or "").strip().lower()
         if engine_factory is None and (
             preferred in _CLOUD_ENGINE_NAMES or provider in _CLOUD_ENGINE_NAMES
@@ -674,9 +670,7 @@ def run_tom_ask(
                     "Cloud inference engines are forbidden for tom_ask.",
                 )
             if not engine.health():
-                raise TomMCPError(
-                    "MODEL_OFFLINE", "Local inference engine is offline."
-                )
+                raise TomMCPError("MODEL_OFFLINE", "Local inference engine is offline.")
             res = engine.generate(
                 [Message(role=Role.USER, content=safe_prompt)],
                 model=model_name,
@@ -859,9 +853,10 @@ def _configure_stderr_logging() -> None:
     """Route Python logging strictly to stderr so stdout stays pure JSON-RPC."""
     root = logging.getLogger()
     for handler in list(root.handlers):
-        if isinstance(handler, logging.StreamHandler) and getattr(
-            handler, "stream", None
-        ) is sys.stdout:
+        if (
+            isinstance(handler, logging.StreamHandler)
+            and getattr(handler, "stream", None) is sys.stdout
+        ):
             handler.setStream(sys.stderr)
     if not root.handlers:
         logging.basicConfig(
