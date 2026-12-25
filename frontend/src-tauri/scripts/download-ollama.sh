@@ -124,7 +124,30 @@ case "$ARCHIVE_TYPE" in
         fi
         ;;
     zip)
-        unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        if command -v unzip &>/dev/null; then
+            unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        elif command -v powershell.exe &>/dev/null || command -v pwsh &>/dev/null; then
+            PS_BIN="powershell.exe"
+            command -v powershell.exe &>/dev/null || PS_BIN="pwsh"
+            ZIP_FILE="${ARCHIVE_FILE}.zip"
+            mv "$ARCHIVE_FILE" "$ZIP_FILE"
+            if command -v cygpath &>/dev/null; then
+                WIN_ZIP="$(cygpath -w "$ZIP_FILE")"
+                WIN_DEST="$(cygpath -w "$OLLAMA_TMP_DIR")"
+            else
+                WIN_ZIP="$ZIP_FILE"
+                WIN_DEST="$OLLAMA_TMP_DIR"
+            fi
+            "$PS_BIN" -NoProfile -NonInteractive -Command \
+                "Expand-Archive -LiteralPath '$WIN_ZIP' -DestinationPath '$WIN_DEST' -Force"
+        elif command -v python3 &>/dev/null; then
+            python3 -m zipfile -e "$ARCHIVE_FILE" "$OLLAMA_TMP_DIR"
+        elif command -v python &>/dev/null; then
+            python -m zipfile -e "$ARCHIVE_FILE" "$OLLAMA_TMP_DIR"
+        else
+            echo "No zip extraction tool found (tried unzip, powershell.exe/pwsh, python3, python)" >&2
+            exit 1
+        fi
         ;;
 esac
 
@@ -162,7 +185,7 @@ if [ "$TARGET" = "aarch64-pc-windows-msvc" ]; then
     mkdir -p "$RUNTIME_DIR"
     for resource in "$OLLAMA_TMP_DIR"/*; do
         case "$(basename "$resource")" in
-            ollama.exe|ollama-archive) continue ;;
+            ollama.exe|ollama-archive|ollama-archive.zip) continue ;;
         esac
         cp -R "$resource" "$RUNTIME_DIR/"
     done
