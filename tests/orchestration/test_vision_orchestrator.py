@@ -189,6 +189,11 @@ class TestVisionOrchestrator(unittest.TestCase):
             permission_manager=self.perm_mgr,
             backend=self.mock_screen_backend,
         )
+        self._cam_dev_patcher = patch(
+            "openjarvis.vision.camera_capture.validate_camera_device",
+            return_value="/dev/video0",
+        )
+        self._cam_dev_patcher.start()
         self.camera_service = WebcamCaptureService(
             permission_manager=self.perm_mgr,
             backend=self.mock_webcam_backend,
@@ -230,6 +235,8 @@ class TestVisionOrchestrator(unittest.TestCase):
         )
 
     def tearDown(self) -> None:
+        if hasattr(self, "_cam_dev_patcher"):
+            self._cam_dev_patcher.stop()
         if hasattr(self, "app_store"):
             self.app_store.close()
         shutil.rmtree(self.temp_dir, ignore_errors=True)

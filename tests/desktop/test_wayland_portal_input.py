@@ -22,6 +22,8 @@ import unittest
 from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from openjarvis.automation.permissions import HumanInteractiveToken, PermissionManager
 from openjarvis.desktop.discovery import DesktopDiscoveryService
 from openjarvis.desktop.input_controller import (
@@ -141,6 +143,7 @@ class TestWaylandPortalRemoteDesktop(unittest.TestCase):
     """Unit tests for PortalRemoteDesktopBackend lifecycle, security, and input dispatch."""
 
     def setUp(self) -> None:
+        pytest.importorskip("dbus")
         self.fake_dbus = FakePortalDBus(start_response_code=0)
         self.backend = PortalRemoteDesktopBackend(bus=self.fake_dbus, timeout=2.0)
         self.perm_mgr = PermissionManager()
@@ -159,6 +162,7 @@ class TestWaylandPortalRemoteDesktop(unittest.TestCase):
     # 1. Lifecycle & User Consent Tests
     # -------------------------------------------------------------------------
 
+    @pytest.mark.live
     def test_portal_is_available_on_host(self) -> None:
         """Verify that XDG Desktop Portal RemoteDesktop is reachable on this host."""
         host_backend = PortalRemoteDesktopBackend()
@@ -364,6 +368,7 @@ class TestWaylandPortalRemoteDesktop(unittest.TestCase):
         self.assertTrue(res.success)
 
 
+@pytest.mark.live
 class TestEmpiricalNativeWaylandDelivery(unittest.TestCase):
     """Empirical verification of native Wayland event delivery vs AT-SPI isolation."""
 

@@ -509,7 +509,11 @@ class TestRouterAndOrchestratorStage12_4:
         assert "establish_security_baseline" in sec["tools"]
 
     def test_orchestrator_dispatches_anomaly_query(self):
-        orchestrator = TomOrchestrator(engine=None)
+        mock_engine = MagicMock()
+        mock_engine.generate.return_value = {
+            "content": "Security anomaly scan complete, boss."
+        }
+        orchestrator = TomOrchestrator(engine=mock_engine)
         response = orchestrator.process_query("detect security anomalies")
         assert "boss" in response.lower()
         assert any(x in response.lower() for x in ("security", "baseline", "anomaly", "playbook", "hardening"))

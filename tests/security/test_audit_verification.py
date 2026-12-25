@@ -183,7 +183,11 @@ class TestComplianceReporting:
         safe_file.chmod(0o644)
 
         service = AuditVerificationService(db_path=db_path)
-        report = service.generate_compliance_report(workspace_dir=ws_dir)
+        with patch(
+            "openjarvis.security.audit_service.SecurityAuditService.audit_listening_ports",
+            return_value={"public_listeners": 0, "total_listening": 0, "warnings": []},
+        ):
+            report = service.generate_compliance_report(workspace_dir=ws_dir)
 
         assert report.report_id.startswith("COMP-")
         assert report.total_controls >= 6

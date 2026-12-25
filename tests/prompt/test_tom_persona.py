@@ -5,6 +5,8 @@ from __future__ import annotations
 import unittest
 from typing import List
 
+import pytest
+
 from openjarvis.agents._stubs import Message, Role
 from openjarvis.core.config import AgentConfig, load_config
 from openjarvis.engine.ollama import OllamaEngine
@@ -73,6 +75,7 @@ class TestTomPersonaContract(unittest.TestCase):
         self.assertIn("bad decision", built_prompt.lower())
 
 
+@pytest.mark.live
 class TestTomPersonaOllamaLLM(unittest.TestCase):
     """Test Tom's live conversational persona and behavioral adherence using local Ollama qwen2.5:3b."""
 

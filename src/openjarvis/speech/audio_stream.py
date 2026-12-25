@@ -716,14 +716,14 @@ class AudioStreamManager:
         
         Executes in < 15ms and resets the playback state.
         """
-        _check_audio_dependencies()
-        import sounddevice as sd
-
         with self._playback_lock:
             if not self._playback_active.is_set() and (
                 self._playback_thread is None or not self._playback_thread.is_alive()
             ):
                 return
+
+            _check_audio_dependencies()
+            import sounddevice as sd
 
             self._playback_stop_requested.set()
             try:

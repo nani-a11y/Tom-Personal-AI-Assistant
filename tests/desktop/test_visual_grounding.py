@@ -18,6 +18,8 @@ import os
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from openjarvis.automation.permissions import (
     ActionType,
     HumanInteractiveToken,
@@ -450,6 +452,7 @@ class TestVisualGroundingService(unittest.TestCase):
         self.assertEqual(targets[0].role, "frame")
 
 
+@pytest.mark.live
 class TestLiveWaylandVisualGrounding(unittest.TestCase):
     """Empirical live test probing current desktop visual grounding under GNOME Wayland."""
 

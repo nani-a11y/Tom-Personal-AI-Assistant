@@ -26,6 +26,8 @@ import unittest
 from typing import Any
 from unittest.mock import MagicMock, PropertyMock, patch
 
+import pytest
+
 from openjarvis.desktop.connection import AtspiConnectionManager
 from openjarvis.desktop.discovery import (
     DEFAULT_MAX_DEPTH,
@@ -164,6 +166,33 @@ class TestAtspiDiscoveryIsolated(unittest.TestCase):
             connection_state=ConnectionState.CONNECTED,
         )
         self.service = DesktopDiscoveryService(connection_manager=self.mock_conn)
+        self._gi_patcher = None
+        try:
+            from gi.repository import Atspi  # noqa: F401
+        except ImportError:
+            import sys
+            from types import SimpleNamespace
+
+            fake_atspi = SimpleNamespace(
+                StateType=SimpleNamespace(
+                    ACTIVE="ACTIVE",
+                    FOCUSED="FOCUSED",
+                    VISIBLE="VISIBLE",
+                    SHOWING="SHOWING",
+                    MAXIMIZED="MAXIMIZED",
+                )
+            )
+            fake_repo = SimpleNamespace(Atspi=fake_atspi)
+            fake_gi = SimpleNamespace(repository=fake_repo)
+            self._gi_patcher = patch.dict(
+                sys.modules,
+                {"gi": fake_gi, "gi.repository": fake_repo, "gi.repository.Atspi": fake_atspi},
+            )
+            self._gi_patcher.start()
+
+    def tearDown(self) -> None:
+        if self._gi_patcher is not None:
+            self._gi_patcher.stop()
 
     def test_list_applications_success(self) -> None:
         """Verify successful enumeration of applications and their window frames."""
@@ -561,6 +590,7 @@ class TestAtspiDiscoveryIsolated(unittest.TestCase):
             self.assertLess(t1 - t0, 0.45, f"Timeout took too long ({t1 - t0:.2f}s), indicating worker blocked shutdown.")
 
 
+@pytest.mark.live
 class TestAtspiDiscoveryLive(unittest.TestCase):
     """Live environment tests executed against real host GNOME Wayland desktop."""
 

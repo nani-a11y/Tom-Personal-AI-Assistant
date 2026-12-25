@@ -27,6 +27,8 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from openjarvis.automation.permissions import (
     HumanInteractiveToken,
     InteractiveConfirmationSource,
@@ -609,6 +611,7 @@ class TestDesktopInputController(unittest.TestCase):
     # 12. Live Wayland Host Capability Probe (Separated from Mocked Tests)
     # =========================================================================
 
+    @pytest.mark.live
     def test_live_atspi_backend_probe(self) -> None:
         """Empirically test live AtspiInputBackend availability on GNOME Wayland."""
         live_backend = AtspiInputBackend()
