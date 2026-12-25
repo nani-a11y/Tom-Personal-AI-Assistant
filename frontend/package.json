@@ -64,6 +64,8 @@
     "fsevents": false
   },
   "overrides": {
-    "katex": "$katex"
+    "katex": "$katex",
+    "glob": "^15.0.12",
+    "minimatch": "^11.0.23"
   }
 }
