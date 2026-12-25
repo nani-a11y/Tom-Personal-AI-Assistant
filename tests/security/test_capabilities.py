@@ -306,7 +306,14 @@ class TestMCPPrincipalIsolation:
         )
 
         policy = CapabilityPolicy(default_deny=True)
-        for cap in ("*", "file:read", "network:fetch", "memory:read", "memory:write", "code:execute"):
+        for cap in (
+            "*",
+            "file:read",
+            "network:fetch",
+            "memory:read",
+            "memory:write",
+            "code:execute",
+        ):
             policy.grant("_default", cap)
         configure_mcp_principal(policy)
 

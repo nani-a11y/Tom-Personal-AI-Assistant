@@ -37,6 +37,8 @@ Either command starts the STDIO MCP server cleanly with all diagnostic logs dire
 
 Replace `<path-to-tom-venv>` with the path to your local Tom virtual environment. Do not rely on bare `jarvis` unless Tom's virtualenv `bin/` directory is already on your client's `PATH`.
 
+> **Platform scope:** The templates in `mcp-config/` use POSIX paths (`<path-to-tom-venv>/bin/python`, `<path-to-tom-venv>/bin/jarvis`), which are the verified paths on Linux/macOS. On Windows (not live-tested in this environment), adjust the executable path to `<path-to-tom-venv>\\Scripts\\python.exe` or `<path-to-tom-venv>\\Scripts\\jarvis.exe` inside JSON.
+
 ## 3. Client Configuration Templates
 
 All templates in `mcp-config/` use the standard `mcpServers` STDIO JSON format and contain **no** credentials, user-specific paths, or network URLs.
@@ -47,7 +49,7 @@ All templates in `mcp-config/` use the standard `mcpServers` STDIO JSON format a
 
 Optional environment variable (only needed if overriding default loopback host):
 
-- `OLLAMA_HOST`: Must be a loopback `http://` or `https://` URL (e.g., `http://127.0.0.1:11434`). Non-loopback hosts are rejected by `tom_ask` with `CLOUD_FALLBACK_REJECTED`.
+- `OLLAMA_HOST`: Must be a loopback `http://` or `https://` URL (e.g., `http://127.0.0.1:11434`). Non-loopback hosts are rejected by `tom_ask` with `CLOUD_FALLBACK_REJECTED`. Note that if `[engine.ollama].host` is explicitly set in `config.toml`, it takes precedence over `OLLAMA_HOST`.
 - `OPENJARVIS_NO_UPDATE_CHECK`: Set to `"1"` in the templates as an extra safeguard (the `mcp` CLI subcommand also skips update checks automatically).
 
 ## 4. Verification Checklist

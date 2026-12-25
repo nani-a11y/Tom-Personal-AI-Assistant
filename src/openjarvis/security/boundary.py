@@ -102,9 +102,7 @@ class BoundaryGuard:
             )
 
     @staticmethod
-    def _default_scanners(
-        *, allow_python_fallback: bool = True
-    ) -> List["BaseScanner"]:
+    def _default_scanners(*, allow_python_fallback: bool = True) -> List["BaseScanner"]:
         try:
             from openjarvis.security.scanner import PIIScanner, SecretScanner
 
@@ -140,9 +138,7 @@ class BoundaryGuard:
         if not self._enabled or not content:
             return content
         if self._require_scanners and not self._scanners:
-            raise RuntimeError(
-                "BoundaryGuard cannot scan without active scanners"
-            )
+            raise RuntimeError("BoundaryGuard cannot scan without active scanners")
 
         finding_count = 0
         redacted = content

@@ -116,7 +116,11 @@ class CapabilityPolicy:
                     return False
                 return any(
                     fnmatch.fnmatch(capability, g.capability)
-                    and (not resource or g.pattern == "*" or fnmatch.fnmatch(resource, g.pattern))
+                    and (
+                        not resource
+                        or g.pattern == "*"
+                        or fnmatch.fnmatch(resource, g.pattern)
+                    )
                     for g in policy.grants
                 )
             return self._rust_impl.check(agent_id, capability, resource)
