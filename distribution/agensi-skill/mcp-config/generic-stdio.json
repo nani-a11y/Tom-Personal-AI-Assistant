@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "tom": {
+      "command": "<path-to-tom-venv>/bin/python",
+      "args": [
+        "-m",
+        "openjarvis.cli",
+        "mcp",
+        "serve"
+      ],
+      "env": {
+        "OPENJARVIS_NO_UPDATE_CHECK": "1"
+      }
+    }
+  }
+}
