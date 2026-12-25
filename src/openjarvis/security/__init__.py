@@ -66,6 +66,7 @@ def setup_security(
     if config.security.capabilities.enabled:
         try:
             from openjarvis.security.capabilities import (
+                MCP_EXPLICIT_DENIES,
                 MCP_PRINCIPAL_ID,
                 CapabilityPolicy,
                 configure_mcp_principal,
@@ -80,41 +81,18 @@ def setup_security(
             # break every managed agent (whose UUIDs aren't known ahead of
             # time). Read/fetch/memory only — writes, code execution, and
             # admin tools require an explicit per-agent grant.
-            if (
-                config.security.capabilities.default_deny
-                and not config.security.capabilities.policy_path
-            ):
-                for cap in (
-                    "file:read",
-                    "network:fetch",
-                    "memory:read",
-                    "memory:write",
-                ):
-                    cap_policy.grant("_default", cap)
-            if (
-                config.security.capabilities.default_deny
-                and not config.security.capabilities.policy_path
-            ):
-                for cap in (
-                    "file:read",
-                    "network:fetch",
-                    "memory:read",
-                    "memory:write",
-                ):
-                    cap_policy.grant("_default", cap)
             if not config.security.capabilities.policy_path:
+                if config.security.capabilities.default_deny:
+                    for cap in (
+                        "file:read",
+                        "network:fetch",
+                        "memory:read",
+                        "memory:write",
+                    ):
+                        cap_policy.grant("_default", cap)
                 configure_mcp_principal(cap_policy)
             else:
-                for cap in (
-                    "file:read",
-                    "file:write",
-                    "network:fetch",
-                    "code:execute",
-                    "memory:write",
-                    "channel:send",
-                    "schedule:create",
-                    "system:admin",
-                ):
+                for cap in MCP_EXPLICIT_DENIES:
                     cap_policy.deny(MCP_PRINCIPAL_ID, cap)
         except Exception as exc:
             # Explicitly enabled enforcement is a contract in every profile.

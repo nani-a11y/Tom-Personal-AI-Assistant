@@ -226,3 +226,57 @@ class TestTomAgensiSkillPackage:
         (bad_dir / "evil.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
         with pytest.raises(ValueError, match="Disallowed file extension"):
             packager.validate_skill_dir(bad_dir)
+
+    def test_packager_accepts_compatibility_at_500_char_limit(
+        self, tmp_path: Path
+    ) -> None:
+        packager = _load_packager()
+        skill_dir = tmp_path / "boundary_skill"
+        skill_dir.mkdir()
+        compat = "a" * 500
+        skill_md = skill_dir / "SKILL.md"
+        skill_md.write_text(
+            "---\n"
+            "name: test-skill\n"
+            "description: Test.\n"
+            f"compatibility: {compat}\n"
+            "---\nBody\n",
+            encoding="utf-8",
+        )
+        assert packager.validate_skill_dir(skill_dir) == [skill_md]
+
+    def test_packager_rejects_compatibility_over_500_chars(
+        self, tmp_path: Path
+    ) -> None:
+        packager = _load_packager()
+        bad_dir = tmp_path / "overlimit_skill"
+        bad_dir.mkdir()
+        compat = "a" * 501
+        (bad_dir / "SKILL.md").write_text(
+            "---\n"
+            "name: test-skill\n"
+            "description: Test.\n"
+            f"compatibility: {compat}\n"
+            "---\nBody\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="exceeds 500 characters"):
+            packager.validate_skill_dir(bad_dir)
+
+    @pytest.mark.parametrize("raw_compat", ["123", "true", "[python, ollama]", "null"])
+    def test_packager_rejects_non_string_compatibility(
+        self, tmp_path: Path, raw_compat: str
+    ) -> None:
+        packager = _load_packager()
+        bad_dir = tmp_path / "nonstring_skill"
+        bad_dir.mkdir()
+        (bad_dir / "SKILL.md").write_text(
+            "---\n"
+            "name: test-skill\n"
+            "description: Test.\n"
+            f"compatibility: {raw_compat}\n"
+            "---\nBody\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="must be a string"):
+            packager.validate_skill_dir(bad_dir)

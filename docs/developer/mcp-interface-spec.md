@@ -1,8 +1,8 @@
 # Tom External Agent Integration — Phase 1 MCP Interface Specification
 
-**Status:** Phase 1 Contract Finalized (Implementation deferred to Phase 2)  
-**Target Principal:** `agent_id = "mcp"` (`default_deny=True`, isolated from `"_default"`)  
-**Primary Transport (Phase 2):** Local STDIO (`jarvis mcp serve`)
+- **Status:** Phase 1 Contract Finalized; Phase 2 STDIO server implemented (`jarvis mcp serve`)
+- **Target Principal:** `agent_id = "mcp"` (`default_deny=True`, isolated from `"_default"`)
+- **Primary Transport (Phase 2):** Local STDIO (`jarvis mcp serve`)
 
 ---
 

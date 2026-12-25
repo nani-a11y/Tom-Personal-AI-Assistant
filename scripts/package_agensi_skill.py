@@ -39,6 +39,7 @@ SPEC_FIELDS = frozenset(
     }
 )
 NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9]|-(?!-))*[a-z0-9]$|^[a-z0-9]$")
+MAX_COMPATIBILITY_LENGTH = 500
 
 SECRET_OR_PATH_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("unix_home_path", re.compile(r"(?:/home/[^/\s'\"`]+|/Users/[^/\s'\"`]+)")),
@@ -111,6 +112,16 @@ def validate_skill_dir(source_dir: Path) -> List[Path]:
         raise ValueError("Frontmatter 'description' must be a non-empty string.")
     if len(description) > 1024:
         raise ValueError("Frontmatter 'description' exceeds 1024 characters.")
+
+    if "compatibility" in fm:
+        compatibility = fm["compatibility"]
+        if not isinstance(compatibility, str):
+            raise ValueError("Frontmatter 'compatibility' must be a string.")
+        if len(compatibility) > MAX_COMPATIBILITY_LENGTH:
+            raise ValueError(
+                "Frontmatter 'compatibility' exceeds "
+                f"{MAX_COMPATIBILITY_LENGTH} characters."
+            )
 
     for path in files:
         rel = path.relative_to(source_dir)

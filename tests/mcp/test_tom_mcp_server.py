@@ -368,3 +368,156 @@ class TestTomMCPStdioProtocol:
 
         stderr_text = errlog_path.read_text(encoding="utf-8")
         assert "Traceback" not in stderr_text
+
+
+class TestTomMCPProxyIsolation:
+    """Verify local-only MCP Ollama calls ignore ambient proxy env vars."""
+
+    @pytest.mark.parametrize(
+        "proxy_var", ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+    )
+    def test_tom_ask_and_status_ignore_ambient_proxy(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        proxy_var: str,
+    ) -> None:
+        import http.server
+        import threading
+
+        from openjarvis.core.config import load_config
+        from openjarvis.mcp.tom_server import _probe_local_inference
+
+        proxy_hits: list[tuple[str, str]] = []
+        ollama_hits: list[tuple[str, str]] = []
+
+        class _ProxyHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                proxy_hits.append(("GET", self.path))
+                self.send_response(502)
+                self.end_headers()
+
+            def do_POST(self) -> None:  # noqa: N802
+                proxy_hits.append(("POST", self.path))
+                self.send_response(502)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        class _OllamaHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                ollama_hits.append(("GET", self.path))
+                body = json.dumps({"models": []}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                ollama_hits.append(("POST", self.path))
+                body = json.dumps(
+                    {
+                        "model": "qwen2.5:3b",
+                        "message": {"role": "assistant", "content": "from-local"},
+                        "prompt_eval_count": 3,
+                        "eval_count": 2,
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        proxy_srv = http.server.HTTPServer(("127.0.0.1", 0), _ProxyHandler)
+        ollama_srv = http.server.HTTPServer(("127.0.0.1", 0), _OllamaHandler)
+        proxy_port = proxy_srv.server_address[1]
+        ollama_port = ollama_srv.server_address[1]
+
+        t_proxy = threading.Thread(target=proxy_srv.serve_forever, daemon=True)
+        t_ollama = threading.Thread(target=ollama_srv.serve_forever, daemon=True)
+        t_proxy.start()
+        t_ollama.start()
+        try:
+            for var in (
+                "HTTP_PROXY",
+                "http_proxy",
+                "HTTPS_PROXY",
+                "https_proxy",
+                "ALL_PROXY",
+                "all_proxy",
+                "NO_PROXY",
+                "no_proxy",
+            ):
+                monkeypatch.delenv(var, raising=False)
+            monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path / "oj_home"))
+            monkeypatch.setenv(proxy_var, f"http://127.0.0.1:{proxy_port}")
+            monkeypatch.setenv("OLLAMA_HOST", f"http://127.0.0.1:{ollama_port}")
+            load_config.cache_clear()
+
+            status = _probe_local_inference()
+            assert status == {
+                "local_available": True,
+                "engine": "ollama",
+                "detail": "ok",
+            }
+            ask = run_tom_ask(prompt="Say hello", ctx=TomMCPSecurityContext())
+            assert ask["local_only"] is True
+            assert ask["response"] == "from-local"
+            assert proxy_hits == []
+            assert ("GET", "/api/tags") in ollama_hits
+            assert ("POST", "/api/chat") in ollama_hits
+        finally:
+            load_config.cache_clear()
+            proxy_srv.shutdown()
+            ollama_srv.shutdown()
+            proxy_srv.server_close()
+            ollama_srv.server_close()
+
+    @pytest.mark.parametrize(
+        "proxy_var",
+        [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ],
+    )
+    def test_ollama_engine_trust_env_false_clears_proxy_mounts(
+        self, monkeypatch: pytest.MonkeyPatch, proxy_var: str
+    ) -> None:
+        from openjarvis.engine.ollama import OllamaEngine
+
+        for var in (
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+        ):
+            monkeypatch.delenv(var, raising=False)
+        monkeypatch.setenv(proxy_var, "http://127.0.0.1:9999")
+
+        isolated = OllamaEngine(host="https://127.0.0.1:11434", trust_env=False)
+        default_engine = OllamaEngine(host="https://127.0.0.1:11434")
+        try:
+            assert isolated._client._mounts == {}
+            assert isolated._trust_env is False
+            assert default_engine._trust_env is True
+            if proxy_var.lower() in ("https_proxy", "all_proxy"):
+                assert default_engine._client._mounts != {}
+        finally:
+            isolated.close()
+            default_engine.close()

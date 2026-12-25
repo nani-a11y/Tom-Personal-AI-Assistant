@@ -368,7 +368,7 @@ def _probe_local_inference() -> Dict[str, Any]:
     try:
         from openjarvis.engine.ollama import OllamaEngine
 
-        engine = OllamaEngine(host=host, timeout=2.0)
+        engine = OllamaEngine(host=host, timeout=2.0, trust_env=False)
         try:
             healthy = bool(engine.health())
         finally:
@@ -655,7 +655,7 @@ def run_tom_ask(
                 host = f"http://{host}"
             from openjarvis.engine.ollama import OllamaEngine
 
-            engine = OllamaEngine(host=host, timeout=timeout_seconds)
+            engine = OllamaEngine(host=host, timeout=timeout_seconds, trust_env=False)
             engine_name = "ollama"
             model_name = (
                 getattr(cfg.intelligence, "default_model", "")
