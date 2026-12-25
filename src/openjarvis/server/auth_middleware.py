@@ -110,10 +110,14 @@ def check_bind_safety(host: str, *, api_key: str) -> None:
     import ipaddress
     import sys
 
-    try:
-        is_loop = ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        is_loop = host in ("localhost", "")
+    host_clean = (host or "").strip()
+    if not host_clean:
+        is_loop = False
+    else:
+        try:
+            is_loop = ipaddress.ip_address(host_clean).is_loopback
+        except ValueError:
+            is_loop = host_clean.lower() == "localhost"
 
     if not is_loop and not api_key:
         logger.error(

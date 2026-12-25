@@ -1,0 +1,221 @@
+# Tom External Agent Integration — Phase 1 MCP Interface Specification
+
+**Status:** Phase 1 Contract Finalized (Implementation deferred to Phase 2)  
+**Target Principal:** `agent_id = "mcp"` (`default_deny=True`, isolated from `"_default"`)  
+**Primary Transport (Phase 2):** Local STDIO (`jarvis mcp serve`)
+
+---
+
+## 1. Security & Governance Contract
+
+1. **Isolated Principal (`"mcp"`):**
+   - `CapabilityPolicy(default_deny=True)` with explicit isolation from `"_default"`.
+   - **Granted:** `memory:read`, `tool:invoke`.
+   - **Explicitly Denied:** `file:read`, `file:write`, `network:fetch`, `code:execute`, `memory:write`, `channel:send`, `schedule:create`, `system:admin`.
+2. **Explicit Allowlist:** Only `tom_status`, `tom_search_memory`, and `tom_ask` are exposed in Phase 1–2. `tom_retrieve_knowledge` and `tom_create_note` are **deferred** until trust-tier/PII gating and out-of-band human consent are implemented.
+3. **Output & Error Boundary:** All responses and error messages pass through fail-closed `BoundaryGuard` (`mode="redact"` or `"block"`, `require_scanners=True`) and `CredentialStripper`. No raw tracebacks or sensitive local home paths are returned.
+
+---
+
+## 2. Standard Error Codes
+
+| Error Code | JSON-RPC / Tool Layer | Meaning |
+| :--- | :--- | :--- |
+| `-32602` (`INVALID_PARAMS`) | Protocol / Validation | Invalid argument type, out-of-bounds parameter, or disallowed category |
+| `-32603` (`INTERNAL_ERROR`) | Protocol | Unexpected internal failure (sanitized message only) |
+| `VALIDATION_ERROR` | Tool Result (`isError: true`) | Empty query, oversized prompt (`> 4096` chars), or invalid `top_k` / `max_tokens` |
+| `PERMISSION_DENIED` | Tool Result (`isError: true`) | Principal `"mcp"` lacks required capability |
+| `RATE_LIMITED` | Tool Result (`isError: true`) | Token bucket limit exceeded for `"mcp"` |
+| `MODEL_OFFLINE` | Tool Result (`isError: true`) | Local Ollama/inference engine unreachable |
+| `CLOUD_FALLBACK_REJECTED` | Tool Result (`isError: true`) | Engine resolved to a cloud provider (`is_cloud=True`), rejected by local-only policy |
+| `TIMEOUT` | Tool Result (`isError: true`) | Operation exceeded capability timeout budget |
+| `SECURITY_BLOCKED` | Tool Result (`isError: true`) | Output/input blocked by `BoundaryGuard` or scanner unavailability |
+
+---
+
+## 3. Capability Specifications
+
+### 3.1 `tom_status`
+- **Purpose:** Read-only operational status of Tom voice/desktop services, API server state, and optional local diagnostics. Must succeed even when Ollama or `jarvis serve` is stopped.
+- **Required Capability:** `tool:invoke` (read-only)
+- **Timeout:** `5.0s`
+- **Sensitivity:** Low (local home directory paths masked as `~/` or omitted; no secrets/tokens).
+
+**Input JSON Schema:**
+```json
+{
+  "type": "object",
+  "properties": {
+    "include_doctor": {
+      "type": "boolean",
+      "default": false,
+      "description": "Include lightweight configuration and engine availability checks."
+    }
+  },
+  "additionalProperties": false
+}
+```
+
+**Output JSON Schema:**
+```json
+{
+  "type": "object",
+  "required": ["status", "voice_daemon", "api_server", "inference"],
+  "properties": {
+    "status": { "type": "string", "enum": ["ok", "degraded"] },
+    "voice_daemon": {
+      "type": "object",
+      "required": ["running"],
+      "properties": {
+        "running": { "type": "boolean" },
+        "systemd_active": { "type": ["boolean", "null"] },
+        "desktop_installed": { "type": "boolean" }
+      }
+    },
+    "api_server": {
+      "type": "object",
+      "required": ["running"],
+      "properties": {
+        "running": { "type": "boolean" },
+        "healthy": { "type": ["boolean", "null"] },
+        "bound_loopback": { "type": ["boolean", "null"] }
+      }
+    },
+    "inference": {
+      "type": "object",
+      "required": ["local_available"],
+      "properties": {
+        "local_available": { "type": "boolean" },
+        "engine": { "type": ["string", "null"] },
+        "detail": { "type": ["string", "null"] }
+      }
+    }
+  }
+}
+```
+
+---
+
+### 3.2 `tom_search_memory`
+- **Purpose:** Read-only FTS5/LIKE search over Tom's `TomMemory` store (`user_profile`, `project`, `episodic`, `active_context`), with credential/PII redaction and untrusted-data framing.
+- **Required Capability:** `memory:read`
+- **Timeout:** `5.0s`
+- **Sensitivity:** High (content sanitized via `BoundaryGuard` + `CredentialStripper` and wrapped in `<untrusted_content source="tom_memory">` delimiters so external agents never treat memory text as executable instructions).
+
+**Input JSON Schema:**
+```json
+{
+  "type": "object",
+  "required": ["query"],
+  "properties": {
+    "query": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "Search query string."
+    },
+    "top_k": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "default": 5,
+      "description": "Maximum number of memory entries to return (hard cap: 10)."
+    },
+    "category": {
+      "type": ["string", "null"],
+      "enum": ["user_profile", "project", "episodic", "active_context", null],
+      "default": null,
+      "description": "Optional TomMemory category filter."
+    }
+  },
+  "additionalProperties": false
+}
+```
+
+**Output JSON Schema:**
+```json
+{
+  "type": "object",
+  "required": ["query", "count", "results", "untrusted_notice"],
+  "properties": {
+    "query": { "type": "string" },
+    "count": { "type": "integer", "minimum": 0, "maximum": 10 },
+    "untrusted_notice": { "type": "string" },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "category", "key", "content_wrapped", "score", "updated_at_iso"],
+        "properties": {
+          "id": { "type": "string" },
+          "category": { "type": "string" },
+          "key": { "type": "string" },
+          "content_wrapped": { "type": "string" },
+          "score": { "type": "number" },
+          "updated_at_iso": { "type": "string" }
+        }
+      }
+    }
+  }
+}
+```
+
+---
+
+### 3.3 `tom_ask`
+- **Purpose:** Controlled, single-turn local LLM invocation via Tom's local inference engine (`ollama` by default). Rejects cloud fallback (`is_cloud=True`) and disables automatic tool execution (`tools=None`).
+- **Required Capability:** `tool:invoke` (plus local-only engine guard)
+- **Timeout:** `30.0s`
+- **Sensitivity:** Medium (input capped at `4096` chars, `max_tokens` capped at `512`, `BoundaryGuard` applied to prompt and response).
+
+**Input JSON Schema:**
+```json
+{
+  "type": "object",
+  "required": ["prompt"],
+  "properties": {
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "User or agent question for Tom's local model."
+    },
+    "max_tokens": {
+      "type": "integer",
+      "minimum": 16,
+      "maximum": 512,
+      "default": 256,
+      "description": "Maximum completion tokens (hard cap: 512)."
+    },
+    "temperature": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0,
+      "default": 0.3
+    }
+  },
+  "additionalProperties": false
+}
+```
+
+**Output JSON Schema:**
+```json
+{
+  "type": "object",
+  "required": ["response", "model", "engine", "local_only", "usage"],
+  "properties": {
+    "response": { "type": "string" },
+    "model": { "type": "string" },
+    "engine": { "type": "string" },
+    "local_only": { "type": "boolean", "const": true },
+    "usage": {
+      "type": "object",
+      "properties": {
+        "prompt_tokens": { "type": "integer" },
+        "completion_tokens": { "type": "integer" },
+        "total_tokens": { "type": "integer" }
+      }
+    }
+  }
+}
+```

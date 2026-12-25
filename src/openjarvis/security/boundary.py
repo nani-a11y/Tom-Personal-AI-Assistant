@@ -12,16 +12,50 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, List, Optional
 
 from openjarvis.core.types import ToolCall
+from openjarvis.security._stubs import BaseScanner
+from openjarvis.security.types import ScanFinding, ScanResult, ThreatLevel
 
 if TYPE_CHECKING:
     from openjarvis.core.events import EventBus
-    from openjarvis.security._stubs import BaseScanner
 
 logger = logging.getLogger(__name__)
 
 
 class SecurityBlockError(Exception):
     """Raised when mode='block' and secrets/PII are detected."""
+
+
+class _PythonCredentialFallbackScanner(BaseScanner):
+    """Pure-Python credential scanner fallback when Rust scanners are absent."""
+
+    scanner_id = "python_credential_fallback"
+
+    def __init__(self) -> None:
+        from openjarvis.security.credential_stripper import CredentialStripper
+
+        self._stripper = CredentialStripper()
+
+    def scan(self, text: str) -> ScanResult:
+        from openjarvis.security.credential_stripper import detect_credential
+
+        label = detect_credential(text)
+        if label is None:
+            return ScanResult(findings=[])
+        return ScanResult(
+            findings=[
+                ScanFinding(
+                    pattern_name=label,
+                    matched_text="[REDACTED]",
+                    threat_level=ThreatLevel.HIGH,
+                    start=0,
+                    end=0,
+                    description="Detected by pure-Python credential fallback",
+                )
+            ]
+        )
+
+    def redact(self, text: str) -> str:
+        return self._stripper.strip(text)
 
 
 class BoundaryGuard:
@@ -38,6 +72,9 @@ class BoundaryGuard:
         Optional event bus for publishing SECURITY_ALERT events.
     scanners:
         Custom scanners. Defaults to SecretScanner + PIIScanner.
+    require_scanners:
+        When ``True`` and ``enabled`` is ``True``, fail closed with
+        ``RuntimeError`` if no scanners are available.
     """
 
     def __init__(
@@ -47,29 +84,51 @@ class BoundaryGuard:
         enabled: bool = True,
         bus: Optional["EventBus"] = None,
         scanners: Optional[List["BaseScanner"]] = None,
+        require_scanners: bool = False,
     ) -> None:
         self._mode = mode
         self._enabled = enabled
         self._bus = bus
+        self._require_scanners = require_scanners
         if scanners is not None:
             self._scanners = scanners
         else:
-            self._scanners = self._default_scanners()
+            self._scanners = self._default_scanners(
+                allow_python_fallback=not require_scanners
+            )
+        if self._enabled and self._require_scanners and not self._scanners:
+            raise RuntimeError(
+                "BoundaryGuard requires active scanners when require_scanners=True"
+            )
 
     @staticmethod
-    def _default_scanners() -> List["BaseScanner"]:
+    def _default_scanners(
+        *, allow_python_fallback: bool = True
+    ) -> List["BaseScanner"]:
         try:
             from openjarvis.security.scanner import PIIScanner, SecretScanner
 
             return [SecretScanner(), PIIScanner()]
         except (ImportError, Exception) as exc:
+            if not allow_python_fallback:
+                logger.error(
+                    "Required Rust-backed scanners unavailable (%s); failing closed.",
+                    exc,
+                )
+                return []
             logger.warning(
                 "Rust-backed scanners unavailable (%s); "
-                "BoundaryGuard running without scanners. "
-                "Build the Rust extension: uv run maturin develop",
+                "using pure-Python credential fallback scanner.",
                 exc,
             )
-            return []
+            try:
+                return [_PythonCredentialFallbackScanner()]
+            except Exception as fb_exc:
+                logger.error(
+                    "Pure-Python fallback scanner initialization failed: %s",
+                    fb_exc,
+                )
+                return []
 
     def scan_outbound(self, content: str, destination: str) -> str:
         """Scan text before it leaves the device.
@@ -80,18 +139,22 @@ class BoundaryGuard:
         """
         if not self._enabled or not content:
             return content
+        if self._require_scanners and not self._scanners:
+            raise RuntimeError(
+                "BoundaryGuard cannot scan without active scanners"
+            )
 
-        has_findings = False
+        finding_count = 0
         redacted = content
         for scanner in self._scanners:
             result = scanner.scan(content)
             if result.findings:
-                has_findings = True
+                finding_count += len(result.findings)
                 if self._mode == "redact":
                     redacted = scanner.redact(redacted)
 
-        if has_findings:
-            self._emit_alert(destination, content)
+        if finding_count > 0:
+            self._emit_alert(destination, len(content), finding_count)
             if self._mode == "block":
                 raise SecurityBlockError(
                     f"Secrets/PII detected in outbound content to {destination}"
@@ -120,7 +183,9 @@ class BoundaryGuard:
             return replace(tool_call, arguments=redacted_args)
         return tool_call
 
-    def _emit_alert(self, destination: str, content: str) -> None:
+    def _emit_alert(
+        self, destination: str, content_length: int, finding_count: int
+    ) -> None:
         if self._bus is None:
             return
         try:
@@ -132,7 +197,8 @@ class BoundaryGuard:
                     "source": "boundary_guard",
                     "destination": destination,
                     "mode": self._mode,
-                    "content_preview": content[:80],
+                    "content_length": content_length,
+                    "finding_count": finding_count,
                 },
             )
         except Exception:

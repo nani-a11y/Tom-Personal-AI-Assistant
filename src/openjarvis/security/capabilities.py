@@ -108,6 +108,17 @@ class CapabilityPolicy:
             or agent_id == self._DEFAULT_AGENT
             or agent_id in self._policies
         ):
+            if agent_id == MCP_PRINCIPAL_ID:
+                if not self._rust_impl.check(agent_id, capability, resource):
+                    return False
+                policy = self._policies.get(MCP_PRINCIPAL_ID)
+                if policy is None:
+                    return False
+                return any(
+                    fnmatch.fnmatch(capability, g.capability)
+                    and (not resource or g.pattern == "*" or fnmatch.fnmatch(resource, g.pattern))
+                    for g in policy.grants
+                )
             return self._rust_impl.check(agent_id, capability, resource)
         if self._DEFAULT_AGENT in self._policies:
             return self._rust_impl.check(self._DEFAULT_AGENT, capability, resource)
@@ -335,11 +346,60 @@ def canonical_tool_capabilities(tool: Any) -> List[str]:
     return []
 
 
+MCP_PRINCIPAL_ID = "mcp"
+MCP_DEFAULT_GRANTS = (
+    Capability.MEMORY_READ.value,
+    Capability.TOOL_INVOKE.value,
+)
+MCP_EXPLICIT_DENIES = (
+    Capability.FILE_READ.value,
+    Capability.FILE_WRITE.value,
+    Capability.NETWORK_FETCH.value,
+    Capability.CODE_EXECUTE.value,
+    Capability.MEMORY_WRITE.value,
+    Capability.CHANNEL_SEND.value,
+    Capability.SCHEDULE_CREATE.value,
+    Capability.SYSTEM_ADMIN.value,
+)
+
+
+def configure_mcp_principal(policy: CapabilityPolicy) -> None:
+    """Register the isolated ``mcp`` principal on *policy*.
+
+    Grants only the minimum read-only/invocation capabilities required by the
+    initial external MCP tools and explicitly denies all mutating, shell,
+    filesystem, network, and administrative capabilities so ``mcp`` can never
+    inherit ``_default`` grants.
+    """
+    for cap in MCP_EXPLICIT_DENIES:
+        policy.deny(MCP_PRINCIPAL_ID, cap)
+    for cap in MCP_DEFAULT_GRANTS:
+        policy.grant(MCP_PRINCIPAL_ID, cap)
+
+
+def build_mcp_capability_policy(
+    policy_path: Optional[str] = None,
+) -> CapabilityPolicy:
+    """Create a fail-closed ``CapabilityPolicy`` for the external MCP boundary."""
+    policy = CapabilityPolicy(policy_path=policy_path, default_deny=True)
+    if MCP_PRINCIPAL_ID not in policy.list_agents():
+        configure_mcp_principal(policy)
+    else:
+        for cap in MCP_EXPLICIT_DENIES:
+            policy.deny(MCP_PRINCIPAL_ID, cap)
+    return policy
+
+
 __all__ = [
     "AgentPolicy",
     "Capability",
     "CapabilityGrant",
     "CapabilityPolicy",
+    "MCP_DEFAULT_GRANTS",
+    "MCP_EXPLICIT_DENIES",
+    "MCP_PRINCIPAL_ID",
+    "build_mcp_capability_policy",
     "canonical_tool_capabilities",
+    "configure_mcp_principal",
     "DEFAULT_TOOL_CAPABILITIES",
 ]

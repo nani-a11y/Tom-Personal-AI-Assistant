@@ -65,7 +65,11 @@ def setup_security(
     cap_policy = None
     if config.security.capabilities.enabled:
         try:
-            from openjarvis.security.capabilities import CapabilityPolicy
+            from openjarvis.security.capabilities import (
+                MCP_PRINCIPAL_ID,
+                CapabilityPolicy,
+                configure_mcp_principal,
+            )
 
             cap_policy = CapabilityPolicy(
                 policy_path=config.security.capabilities.policy_path or None,
@@ -87,6 +91,31 @@ def setup_security(
                     "memory:write",
                 ):
                     cap_policy.grant("_default", cap)
+            if (
+                config.security.capabilities.default_deny
+                and not config.security.capabilities.policy_path
+            ):
+                for cap in (
+                    "file:read",
+                    "network:fetch",
+                    "memory:read",
+                    "memory:write",
+                ):
+                    cap_policy.grant("_default", cap)
+            if not config.security.capabilities.policy_path:
+                configure_mcp_principal(cap_policy)
+            else:
+                for cap in (
+                    "file:read",
+                    "file:write",
+                    "network:fetch",
+                    "code:execute",
+                    "memory:write",
+                    "channel:send",
+                    "schedule:create",
+                    "system:admin",
+                ):
+                    cap_policy.deny(MCP_PRINCIPAL_ID, cap)
         except Exception as exc:
             # Explicitly enabled enforcement is a contract in every profile.
             # Missing native support or an invalid policy must not produce an
