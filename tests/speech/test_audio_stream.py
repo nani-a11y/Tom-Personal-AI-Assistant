@@ -7,6 +7,7 @@ import time
 import unittest
 import wave
 import numpy as np
+import pytest
 
 from openjarvis.speech.audio_stream import (
     AudioStreamError,
@@ -109,6 +110,7 @@ class TestAudioStreamManager(unittest.TestCase):
         finally:
             manager.close()
 
+    @pytest.mark.live
     def test_concurrent_mic_capture_while_playing(self):
         """Microphone capture and audio playback must operate concurrently (full duplex)."""
         manager = AudioStreamManager(input_sample_rate=16000, output_sample_rate=24000)

@@ -335,6 +335,8 @@ class TestConcurrentInterruptionHardening(unittest.TestCase):
         # Turn 3: User says "Hey Tom" again
         self.sm.interruption_monitor.reset()
         self.wake.should_detect = True
+        self.audio_manager.start_recording = MagicMock()
+        self.audio_manager.is_recording = MagicMock(return_value=True)
         self.sm.step_wake_listen = TomVoiceStateMachine.step_wake_listen.__get__(self.sm, TomVoiceStateMachine)
         self.audio_manager._audio_queue.put(b"\x00\x00" * 1280)
         self.assertTrue(self.sm.step_wake_listen())
