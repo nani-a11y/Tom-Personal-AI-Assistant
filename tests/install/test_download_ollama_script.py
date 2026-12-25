@@ -1,8 +1,7 @@
-"""Tests for frontend/src-tauri/scripts/download-ollama.sh zip extraction fallbacks."""
+"""Tests for frontend/src-tauri/scripts/download-ollama.sh zip extraction."""
 
 from __future__ import annotations
 
-import os
 import stat
 import subprocess
 import sys
@@ -16,6 +15,22 @@ SCRIPT_PATH = (
     / "scripts"
     / "download-ollama.sh"
 )
+
+POSIX_TOOLS = [
+    "bash",
+    "mkdir",
+    "dirname",
+    "pwd",
+    "uname",
+    "mktemp",
+    "rm",
+    "mv",
+    "cp",
+    "chmod",
+    "ls",
+    "basename",
+    "find",
+]
 
 
 def _make_sample_windows_arm64_zip(dest: Path) -> Path:
@@ -31,13 +46,25 @@ def _write_executable(path: Path, content: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+def _symlink_posix_tools(bin_dir: Path) -> None:
+    for tool in POSIX_TOOLS:
+        for candidate in [Path("/usr/bin") / tool, Path("/bin") / tool]:
+            if candidate.exists():
+                (bin_dir / tool).symlink_to(candidate)
+                break
+
+
 def test_download_ollama_bash_syntax() -> None:
-    proc = subprocess.run(["bash", "-n", str(SCRIPT_PATH)], capture_output=True, text=True)
+    proc = subprocess.run(
+        ["bash", "-n", str(SCRIPT_PATH)], capture_output=True, text=True
+    )
     assert proc.returncode == 0, proc.stderr
 
 
-def test_download_ollama_powershell_fallback_when_unzip_missing(tmp_path: Path) -> None:
-    """When unzip is missing, zip extraction uses powershell.exe Expand-Archive with .zip suffix."""
+def test_download_ollama_powershell_fallback_when_unzip_missing(
+    tmp_path: Path,
+) -> None:
+    """When unzip is missing, use powershell.exe Expand-Archive with .zip suffix."""
     work = tmp_path / "repo" / "frontend" / "src-tauri" / "scripts"
     work.mkdir(parents=True)
     script_copy = work / "download-ollama.sh"
@@ -47,15 +74,8 @@ def test_download_ollama_powershell_fallback_when_unzip_missing(tmp_path: Path) 
     sample_zip = _make_sample_windows_arm64_zip(tmp_path)
     bin_dir = tmp_path / "fake-bin"
     bin_dir.mkdir()
+    _symlink_posix_tools(bin_dir)
 
-    # Symlink minimal POSIX tools into fake-bin, omitting unzip intentionally
-    for tool in ["bash", "mkdir", "dirname", "pwd", "uname", "mktemp", "rm", "mv", "cp", "chmod", "ls", "basename", "find"]:
-        for candidate in [Path("/usr/bin") / tool, Path("/bin") / tool]:
-            if candidate.exists():
-                (bin_dir / tool).symlink_to(candidate)
-                break
-
-    # Mock curl to copy our local sample zip
     _write_executable(
         bin_dir / "curl",
         f"""#!/usr/bin/env bash
@@ -70,7 +90,6 @@ cp "{sample_zip}" "$out"
 """,
     )
 
-    # Mock cygpath -w to record translation
     _write_executable(
         bin_dir / "cygpath",
         """#!/usr/bin/env bash
@@ -82,7 +101,6 @@ fi
 """,
     )
 
-    # Mock powershell.exe to verify Expand-Archive args and extract via python
     ps_log = tmp_path / "ps_args.txt"
     _write_executable(
         bin_dir / "powershell.exe",
@@ -91,10 +109,11 @@ echo "$@" > "{ps_log}"
 "{sys.executable}" - <<'PY' "$@"
 import re, sys, zipfile
 cmd = " ".join(sys.argv[1:])
-m = re.search(r"-LiteralPath 'WIN:([^']+)' -DestinationPath 'WIN:([^']+)'", cmd)
+pat = r"-LiteralPath 'WIN:([^']+)' -DestinationPath 'WIN:([^']+)'"
+m = re.search(pat, cmd)
 assert m, f"Unexpected Expand-Archive command: {{cmd}}"
 zip_path, dest_dir = m.group(1), m.group(2)
-assert zip_path.endswith(".zip"), f"Expected .zip extension for Expand-Archive, got {{zip_path}}"
+assert zip_path.endswith(".zip"), f"Expected .zip suffix, got {{zip_path}}"
 with zipfile.ZipFile(zip_path) as zf:
     zf.extractall(dest_dir)
 PY
@@ -120,7 +139,7 @@ PY
 
 
 def test_download_ollama_python_zipfile_fallback(tmp_path: Path) -> None:
-    """When neither unzip nor powershell is present, python3 -m zipfile extracts cleanly."""
+    """When unzip and powershell are absent, python3 -m zipfile extracts cleanly."""
     work = tmp_path / "repo" / "frontend" / "src-tauri" / "scripts"
     work.mkdir(parents=True)
     script_copy = work / "download-ollama.sh"
@@ -130,12 +149,7 @@ def test_download_ollama_python_zipfile_fallback(tmp_path: Path) -> None:
     sample_zip = _make_sample_windows_arm64_zip(tmp_path)
     bin_dir = tmp_path / "fake-bin"
     bin_dir.mkdir()
-
-    for tool in ["bash", "mkdir", "dirname", "pwd", "uname", "mktemp", "rm", "mv", "cp", "chmod", "ls", "basename", "find"]:
-        for candidate in [Path("/usr/bin") / tool, Path("/bin") / tool]:
-            if candidate.exists():
-                (bin_dir / tool).symlink_to(candidate)
-                break
+    _symlink_posix_tools(bin_dir)
 
     (bin_dir / "python3").symlink_to(Path(sys.executable))
     _write_executable(
@@ -163,4 +177,5 @@ cp "{sample_zip}" "$out"
 
     binaries_dir = work.parent / "binaries"
     assert (binaries_dir / "ollama-aarch64-pc-windows-msvc.exe").is_file()
-    assert (binaries_dir / "ollama-runtime-aarch64-pc-windows-msvc" / "lib" / "ollama" / "llama-server.exe").is_file()
+    runtime_dir = binaries_dir / "ollama-runtime-aarch64-pc-windows-msvc"
+    assert (runtime_dir / "lib" / "ollama" / "llama-server.exe").is_file()
