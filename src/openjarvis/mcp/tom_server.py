@@ -29,7 +29,7 @@ import time
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
+from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from pydantic import (
     BaseModel,
@@ -191,10 +191,11 @@ class TomAskInput(BaseModel):
         le=MAX_MAX_TOKENS,
         description="Maximum tokens to generate (16-512).",
     )
-    temperature: StrictFloat | StrictInt = Field(
+    temperature: (
+        Annotated[StrictFloat, Field(ge=0.0, le=1.0)]
+        | Annotated[StrictInt, Field(ge=0, le=1)]
+    ) = Field(
         default=0.3,
-        ge=0.0,
-        le=1.0,
         description="Sampling temperature (0.0-1.0).",
     )
 
@@ -531,23 +532,6 @@ def _error_payload(code: str, message: str, ctx: TomMCPSecurityContext) -> str:
     )
 
 
-def _format_ok_payload(payload: Dict[str, Any]) -> str:
-    encoded = json.dumps(payload, ensure_ascii=False)
-    if len(encoded.encode("utf-8")) <= MAX_RESPONSE_BYTES:
-        return encoded
-    budget = MAX_RESPONSE_BYTES - 128
-    while budget > 0:
-        preview = _truncate_utf8(encoded, budget)
-        wrapped = json.dumps(
-            {"truncated": True, "preview": preview},
-            ensure_ascii=False,
-        )
-        if len(wrapped.encode("utf-8")) <= MAX_RESPONSE_BYTES:
-            return wrapped
-        budget = int(budget * 0.7)
-    return json.dumps({"truncated": True, "preview": ""}, ensure_ascii=False)
-
-
 def _bound_memory_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Ensure ``tom_search_memory`` fits MAX_RESPONSE_BYTES while keeping schema."""
     encoded = json.dumps(payload, ensure_ascii=False)
@@ -825,8 +809,8 @@ def _execute_tom_status(
         if isinstance(raw, dict):
             voice_daemon = {
                 "running": bool(raw.get("running", False)),
-                "systemd_active": raw.get("systemd_active"),
-                "desktop_installed": bool(raw.get("desktop_installed", False)),
+                "systemd_active": raw.get("systemd_service_active"),
+                "desktop_installed": bool(raw.get("desktop_launcher_installed", False)),
             }
     except Exception:
         pass
