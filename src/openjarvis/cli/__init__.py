@@ -29,7 +29,7 @@ _DATA_BOUNDARY_BOOTSTRAP = (
 
 def _should_skip_update_check(ctx: click.Context, argv: list[str]) -> bool:
     """Return true for commands whose diagnostics should remain local-only."""
-    if "--research" in argv:
+    if "--research" in argv or ctx.invoked_subcommand == "mcp":
         return True
     return ctx.invoked_subcommand == "scan" and "--data-boundaries" in argv
 
@@ -200,6 +200,13 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
         from openjarvis.cli.tunnel_cmd import tunnel
 
         cli.add_command(tunnel, "tunnel")
+    except ImportError:
+        pass
+
+    try:
+        from openjarvis.cli.mcp_cmd import mcp
+
+        cli.add_command(mcp, "mcp")
     except ImportError:
         pass
 

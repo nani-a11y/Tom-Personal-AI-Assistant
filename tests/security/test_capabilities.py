@@ -279,3 +279,65 @@ class TestCapabilityPolicy:
 
         assert canonical_tool_capabilities(CalculatorTool()) == []
         assert canonical_tool_capabilities(ThinkTool()) == []
+
+
+class TestMCPPrincipalIsolation:
+    """Verify the external MCP principal is fail-closed and isolated."""
+
+    def test_mcp_principal_defaults_to_deny_and_blocks_unsafe_caps(self):
+        from openjarvis.security.capabilities import (
+            MCP_DEFAULT_GRANTS,
+            MCP_EXPLICIT_DENIES,
+            MCP_PRINCIPAL_ID,
+            build_mcp_capability_policy,
+        )
+
+        policy = build_mcp_capability_policy()
+        for cap in MCP_DEFAULT_GRANTS:
+            assert policy.check(MCP_PRINCIPAL_ID, cap)
+        for cap in MCP_EXPLICIT_DENIES:
+            assert not policy.check(MCP_PRINCIPAL_ID, cap)
+        assert not policy.check(MCP_PRINCIPAL_ID, "unknown:capability")
+
+    def test_mcp_principal_cannot_inherit_default_write_grants(self):
+        from openjarvis.security.capabilities import (
+            MCP_PRINCIPAL_ID,
+            configure_mcp_principal,
+        )
+
+        policy = CapabilityPolicy(default_deny=True)
+        for cap in (
+            "*",
+            "file:read",
+            "network:fetch",
+            "memory:read",
+            "memory:write",
+            "code:execute",
+        ):
+            policy.grant("_default", cap)
+        configure_mcp_principal(policy)
+
+        assert policy.check(MCP_PRINCIPAL_ID, "memory:read")
+        assert policy.check(MCP_PRINCIPAL_ID, "tool:invoke")
+        assert not policy.check(MCP_PRINCIPAL_ID, "memory:write")
+        assert not policy.check(MCP_PRINCIPAL_ID, "file:read")
+        assert not policy.check(MCP_PRINCIPAL_ID, "file:write")
+        assert not policy.check(MCP_PRINCIPAL_ID, "network:fetch")
+        assert not policy.check(MCP_PRINCIPAL_ID, "code:execute")
+        assert not policy.check(MCP_PRINCIPAL_ID, "channel:send")
+        assert not policy.check(MCP_PRINCIPAL_ID, "schedule:create")
+        assert not policy.check(MCP_PRINCIPAL_ID, "system:admin")
+        assert not policy.check(MCP_PRINCIPAL_ID, "unknown:capability")
+
+    def test_mcp_principal_is_deny_by_default_even_when_policy_default_allow(self):
+        from openjarvis.security.capabilities import (
+            MCP_PRINCIPAL_ID,
+            configure_mcp_principal,
+        )
+
+        policy = CapabilityPolicy(default_deny=False)
+        configure_mcp_principal(policy)
+        assert policy.check(MCP_PRINCIPAL_ID, "memory:read")
+        assert policy.check(MCP_PRINCIPAL_ID, "tool:invoke")
+        assert not policy.check(MCP_PRINCIPAL_ID, "unknown:capability")
+        assert not policy.check(MCP_PRINCIPAL_ID, "memory:write")

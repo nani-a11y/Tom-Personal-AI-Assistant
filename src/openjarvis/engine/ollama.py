@@ -122,6 +122,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         host: str | None = None,
         *,
         timeout: float | None = None,
+        trust_env: bool = True,
     ) -> None:
         # Priority: explicit host (from config.toml) > OLLAMA_HOST env var > default
         if host is None:
@@ -143,7 +144,12 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # the async stream path with no real Ollama server. ``None`` in production so
         # httpx uses its default networking.
         self._async_transport: httpx.AsyncBaseTransport | None = None
-        self._client = httpx.Client(base_url=self._host, timeout=self._timeout)
+        self._trust_env = bool(trust_env)
+        self._client = httpx.Client(
+            base_url=self._host,
+            timeout=self._timeout,
+            trust_env=self._trust_env,
+        )
         # Last stream usage — captured from Ollama's final chunk
         self._last_stream_usage: Dict[str, int] = {}
         self.name = "ollama"
@@ -285,6 +291,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
             stream_client = httpx.Client(
                 base_url=self._host,
                 timeout=httpx.Timeout(self._timeout, connect=10.0),
+                trust_env=self._trust_env,
             )
             resp_holder: List[Optional[httpx.Response]] = [None]
             abort_watcher_done = threading.Event()
@@ -816,7 +823,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
 
     def health(self) -> bool:
         try:
-            resp = self._client.get("/api/tags", timeout=2.0)
+            resp = self._client.get("/api/tags", timeout=min(2.0, self._timeout))
             return resp.status_code == 200
         except Exception as exc:
             logger.debug("Ollama health check failed at %s: %s", self._host, exc)

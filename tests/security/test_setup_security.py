@@ -157,3 +157,41 @@ def test_empty_explicit_policy_grants_no_baseline_privileges(tmp_path):
             assert not security.capability_policy.check("arbitrary-agent", capability)
     finally:
         security.audit_logger.close()
+
+
+def test_setup_security_isolates_mcp_principal_from_default_grants():
+    config = _make_config(caps_enabled=True)
+    config.security.capabilities.default_deny = True
+    config.security.capabilities.policy_path = ""
+    security = setup_security(config, _make_mock_engine(), EventBus())
+    try:
+        # Regular managed agents inherit conservative _default grants
+        assert security.capability_policy.check("managed-uuid-1", "memory:write")
+        # Isolated mcp principal must NOT inherit _default write/file/network grants
+        assert security.capability_policy.check("mcp", "memory:read")
+        assert security.capability_policy.check("mcp", "tool:invoke")
+        assert not security.capability_policy.check("mcp", "memory:write")
+        assert not security.capability_policy.check("mcp", "file:read")
+        assert not security.capability_policy.check("mcp", "file:write")
+        assert not security.capability_policy.check("mcp", "network:fetch")
+        assert not security.capability_policy.check("mcp", "code:execute")
+        assert not security.capability_policy.check("mcp", "channel:send")
+        assert not security.capability_policy.check("mcp", "schedule:create")
+        assert not security.capability_policy.check("mcp", "system:admin")
+        assert not security.capability_policy.check("mcp", "unknown:capability")
+    finally:
+        security.audit_logger.close()
+
+
+def test_setup_security_respects_empty_policy_path_for_mcp(tmp_path):
+    policy_path = tmp_path / "deny-all.json"
+    policy_path.write_text('{"agents": []}')
+    config = _make_config(caps_enabled=True)
+    config.security.capabilities.default_deny = True
+    config.security.capabilities.policy_path = str(policy_path)
+    security = setup_security(config, _make_mock_engine(), EventBus())
+    try:
+        for cap in ("memory:read", "tool:invoke", "memory:write", "file:read"):
+            assert not security.capability_policy.check("mcp", cap)
+    finally:
+        security.audit_logger.close()

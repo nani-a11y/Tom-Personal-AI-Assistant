@@ -264,3 +264,66 @@ class TestToolExecutorBoundaryIntegration:
         )
         result = executor.execute(tc)
         assert "sk-proj-" in result.content
+
+
+class TestBoundaryGuardAlertAndFallbackSafety:
+    """Verify alert payloads never leak secrets and scanner fallback fails closed."""
+
+    def test_emit_alert_contains_no_raw_content_preview(self) -> None:
+        from openjarvis.core.events import EventBus, EventType
+        from openjarvis.security.boundary import BoundaryGuard
+
+        bus = EventBus()
+        captured = []
+        bus.subscribe(EventType.SECURITY_ALERT, lambda ev: captured.append(ev.data))
+
+        secret = "sk-proj-abc123def456ghi789jkl012mno345pqr678stu"
+        guard = BoundaryGuard(mode="redact", bus=bus, scanners=[_MockSecretScanner()])
+        guard.scan_outbound(f"Secret payload: {secret}", destination="mcp:test")
+
+        assert len(captured) == 1
+        alert = captured[0]
+        assert "content_preview" not in alert
+        assert secret not in str(alert)
+        assert alert["destination"] == "mcp:test"
+        assert alert["finding_count"] >= 1
+        assert alert["content_length"] > 0
+
+    def test_missing_rust_scanners_uses_python_fallback_by_default(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import builtins
+
+        from openjarvis.security.boundary import BoundaryGuard
+
+        real_import = builtins.__import__
+
+        def _block_scanner_import(name, *args, **kwargs):
+            if name == "openjarvis.security.scanner":
+                raise ImportError("mocked missing rust scanners")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", _block_scanner_import)
+        guard = BoundaryGuard(mode="redact")
+        secret = "sk-proj-abc123def456ghi789jkl012mno345pqr678stu"
+        redacted = guard.scan_outbound(f"token={secret}", destination="mcp:test")
+        assert secret not in redacted
+        assert "[REDACTED" in redacted
+
+    def test_require_scanners_fails_closed_when_rust_missing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import builtins
+
+        from openjarvis.security.boundary import BoundaryGuard
+
+        real_import = builtins.__import__
+
+        def _block_scanner_import(name, *args, **kwargs):
+            if name == "openjarvis.security.scanner":
+                raise ImportError("mocked missing rust scanners")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", _block_scanner_import)
+        with pytest.raises(RuntimeError, match="require_scanners=True"):
+            BoundaryGuard(mode="redact", require_scanners=True)

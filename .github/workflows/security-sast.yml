@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [core, server, desktop, voice, inference-cloud, inference-litellm]
+        profile: [core, server, desktop, voice, inference-cloud, inference-litellm, mcp]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

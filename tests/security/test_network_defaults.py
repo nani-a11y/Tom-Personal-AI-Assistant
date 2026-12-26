@@ -182,3 +182,26 @@ class TestCORSConfiguration:
             assert resp.headers.get("access-control-allow-origin") == origin, (
                 f"Tauri origin {origin} was not allowed by default CORS list"
             )
+
+    @pytest.mark.parametrize("host", ["", "   ", "0.0.0.0", "::", "192.168.1.10"])
+    def test_empty_and_non_loopback_hosts_require_api_key(self, host: str) -> None:
+        pytest.importorskip("starlette")
+        from openjarvis.server.auth_middleware import check_bind_safety
+
+        with pytest.raises(SystemExit) as exc_info:
+            check_bind_safety(host, api_key="")
+        assert exc_info.value.code == 1
+
+    @pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost"])
+    def test_valid_loopback_hosts_allowed_without_key(self, host: str) -> None:
+        pytest.importorskip("starlette")
+        from openjarvis.server.auth_middleware import check_bind_safety
+
+        check_bind_safety(host, api_key="")
+
+    @pytest.mark.parametrize("host", ["", "0.0.0.0", "192.168.1.10"])
+    def test_non_loopback_and_empty_host_allowed_with_api_key(self, host: str) -> None:
+        pytest.importorskip("starlette")
+        from openjarvis.server.auth_middleware import check_bind_safety
+
+        check_bind_safety(host, api_key="oj_sk_test_key_123456")
