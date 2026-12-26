@@ -317,6 +317,103 @@ class TestTomMCPSecurityAndAdapters:
         parsed = json.loads(out)
         assert parsed["truncated"] is True
 
+    def test_tom_ask_bounds_json_escaped_response_and_preserves_schema(self) -> None:
+        from openjarvis.mcp.tom_server import (
+            MAX_RESPONSE_BYTES,
+            TomAskOutput,
+            _bound_ask_payload,
+        )
+
+        # Quotes (2x) and control chars (6x) expand dramatically under JSON escaping.
+        for filler in ('"', "\\", "\n", "\x00"):
+            raw = {
+                "response": filler * (MAX_RESPONSE_BYTES + 1000),
+                "model": "qwen2.5:3b",
+                "engine": "ollama",
+                "local_only": True,
+                "usage": {
+                    "prompt_tokens": 1,
+                    "completion_tokens": 2,
+                    "total_tokens": 3,
+                },
+            }
+            bounded = _bound_ask_payload(raw)
+            encoded = json.dumps(bounded, ensure_ascii=False)
+            assert len(encoded.encode("utf-8")) <= MAX_RESPONSE_BYTES
+            validated = TomAskOutput.model_validate(json.loads(encoded))
+            assert validated.local_only is True
+            assert validated.response.endswith("... [TRUNCATED]")
+
+    def test_tom_status_bounds_json_escaped_doctor_and_preserves_schema(self) -> None:
+        from openjarvis.mcp.tom_server import (
+            MAX_RESPONSE_BYTES,
+            TomStatusOutput,
+            _bound_status_payload,
+        )
+
+        raw = {
+            "status": "ok",
+            "voice_daemon": {
+                "running": False,
+                "systemd_active": None,
+                "desktop_installed": False,
+            },
+            "api_server": {
+                "running": False,
+                "healthy": None,
+                "bound_loopback": None,
+            },
+            "inference": {
+                "local_available": True,
+                "engine": "ollama",
+                "detail": "ok",
+            },
+            "doctor": [
+                {
+                    "name": "check",
+                    "status": "warn",
+                    "message": ('"' + "\x00") * MAX_RESPONSE_BYTES,
+                }
+            ],
+        }
+        bounded = _bound_status_payload(raw)
+        encoded = json.dumps(bounded, ensure_ascii=False)
+        assert len(encoded.encode("utf-8")) <= MAX_RESPONSE_BYTES
+        TomStatusOutput.model_validate(json.loads(encoded))
+
+    @pytest.mark.asyncio
+    async def test_dispatch_tool_authorizes_before_non_dict_arguments(self) -> None:
+        from types import SimpleNamespace
+
+        from openjarvis.mcp.tom_server import build_tom_mcp_server
+        from openjarvis.security.capabilities import CapabilityPolicy
+
+        deny_policy = CapabilityPolicy(default_deny=True)
+        deny_ctx = TomMCPSecurityContext(policy=deny_policy)
+        server = build_tom_mcp_server(ctx=deny_ctx)
+
+        if hasattr(server, "get_request_handler"):
+            entry = server.get_request_handler("tools/call")
+            assert entry is not None
+            handler = getattr(entry, "handler", entry)
+            params = SimpleNamespace(name="tom_status", arguments=["not-a-dict"])
+            res = await handler(None, params)
+            err = json.loads(res.content[0].text)
+            assert err["error"]["code"] == "PERMISSION_DENIED"
+        else:
+            from mcp.types import CallToolRequest, CallToolRequestParams
+
+            handler = server.request_handlers[CallToolRequest]
+            req = CallToolRequest.model_construct(
+                params=CallToolRequestParams.model_construct(
+                    name="tom_status",
+                    arguments=["not-a-dict"],  # type: ignore[arg-type]
+                )
+            )
+            res = await handler(req)
+            err = json.loads(res.root.content[0].text)
+            assert err["error"]["code"] == "PERMISSION_DENIED"
+
     def test_tom_ask_rejects_remote_ollama_host(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

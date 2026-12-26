@@ -575,6 +575,125 @@ def _bound_memory_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _bound_ask_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure ``tom_ask`` serialized JSON fits MAX_RESPONSE_BYTES (post-escape)."""
+    if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) <= (
+        MAX_RESPONSE_BYTES
+    ):
+        return payload
+
+    response = str(payload.get("response", ""))
+    suffix = "... [TRUNCATED]"
+    lo, hi = 0, len(response)
+    best = (
+        suffix
+        if len(
+            json.dumps({**payload, "response": suffix}, ensure_ascii=False).encode(
+                "utf-8"
+            )
+        )
+        <= MAX_RESPONSE_BYTES
+        else ""
+    )
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate_resp = response[:mid] + suffix
+        candidate = {**payload, "response": candidate_resp}
+        size = len(json.dumps(candidate, ensure_ascii=False).encode("utf-8"))
+        if size <= MAX_RESPONSE_BYTES:
+            best = candidate_resp
+            lo = mid + 1
+        else:
+            hi = mid - 1
+
+    bounded = {**payload, "response": best}
+    if len(json.dumps(bounded, ensure_ascii=False).encode("utf-8")) <= (
+        MAX_RESPONSE_BYTES
+    ):
+        return bounded
+    # Last-resort fallback if auxiliary metadata itself was unexpectedly huge.
+    return {
+        "response": "",
+        "model": _truncate_utf8(str(payload.get("model", "")), 256),
+        "engine": _truncate_utf8(str(payload.get("engine", "")), 64),
+        "local_only": True,
+        "usage": payload.get(
+            "usage",
+            {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        ),
+    }
+
+
+def _bound_status_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure ``tom_status`` serialized JSON fits MAX_RESPONSE_BYTES (post-escape)."""
+    if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) <= (
+        MAX_RESPONSE_BYTES
+    ):
+        return payload
+
+    doctor = payload.get("doctor")
+    if isinstance(doctor, list) and doctor:
+        trimmed: List[Dict[str, Any]] = []
+        for entry in doctor:
+            msg = str(entry.get("message", ""))
+            lo, hi = 0, len(msg)
+            best_msg = ""
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                cand_msg = msg[:mid] + ("... [TRUNCATED]" if mid < len(msg) else "")
+                cand_entry = {
+                    "name": _truncate_utf8(str(entry.get("name", "")), 256),
+                    "status": _truncate_utf8(str(entry.get("status", "")), 64),
+                    "message": cand_msg,
+                }
+                cand_payload = {**payload, "doctor": trimmed + [cand_entry]}
+                if (
+                    len(json.dumps(cand_payload, ensure_ascii=False).encode("utf-8"))
+                    <= MAX_RESPONSE_BYTES
+                ):
+                    best_msg = cand_msg
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+            cand_entry = {
+                "name": _truncate_utf8(str(entry.get("name", "")), 256),
+                "status": _truncate_utf8(str(entry.get("status", "")), 64),
+                "message": best_msg,
+            }
+            cand_payload = {**payload, "doctor": trimmed + [cand_entry]}
+            if (
+                len(json.dumps(cand_payload, ensure_ascii=False).encode("utf-8"))
+                > MAX_RESPONSE_BYTES
+            ):
+                break
+            trimmed.append(cand_entry)
+        candidate = {**payload, "doctor": trimmed}
+        if (
+            len(json.dumps(candidate, ensure_ascii=False).encode("utf-8"))
+            <= MAX_RESPONSE_BYTES
+        ):
+            return candidate
+
+    inference = dict(payload.get("inference") or {})
+    if isinstance(inference.get("detail"), str):
+        inference["detail"] = _truncate_utf8(inference["detail"], 256)
+    if isinstance(inference.get("engine"), str):
+        inference["engine"] = _truncate_utf8(inference["engine"], 64)
+    return {
+        "status": payload.get("status", "degraded"),
+        "voice_daemon": payload.get(
+            "voice_daemon",
+            {"running": False, "systemd_active": None, "desktop_installed": False},
+        ),
+        "api_server": payload.get(
+            "api_server",
+            {"running": False, "healthy": None, "bound_loopback": None},
+        ),
+        "inference": inference,
+        "doctor": None,
+    }
+
+
 def _format_validation_error(exc: ValidationError) -> str:
     """Format a concise, non-leaky validation error message."""
     errors = exc.errors()
@@ -759,7 +878,7 @@ def _execute_tom_status(
                 )
         payload["doctor"] = checks
 
-    return payload
+    return _bound_status_payload(payload)
 
 
 def _validate_tom_status(include_doctor: Any) -> bool:
@@ -1074,9 +1193,8 @@ def _execute_tom_ask(
 
     raw_response = str(res.get("content") or "")
     safe_response = sec.sanitize_text(raw_response, destination="mcp:tom_ask:response")
-    safe_response = _truncate_utf8(safe_response, MAX_RESPONSE_BYTES - 1024)
     usage = res.get("usage") or {}
-    return {
+    payload: Dict[str, Any] = {
         "response": safe_response,
         "model": str(res.get("model") or model_name),
         "engine": str(engine_name),
@@ -1087,6 +1205,7 @@ def _execute_tom_ask(
             "total_tokens": int(usage.get("total_tokens", 0)),
         },
     }
+    return _bound_ask_payload(payload)
 
 
 def run_tom_ask(
@@ -1287,16 +1406,23 @@ def build_tom_mcp_server(
                 sec,
             )
 
-        args = arguments if isinstance(arguments, dict) else {}
-        if arguments is not None and not isinstance(arguments, dict):
-            return False, _error_payload(
-                "VALIDATION_ERROR", "Tool arguments must be a JSON object.", sec
-            )
-
         ask_sem, read_sem = _get_semaphores()
+        required_cap = (
+            Capability.MEMORY_READ
+            if name == "tom_search_memory"
+            else Capability.TOOL_INVOKE
+        )
         try:
+            # Authorize BEFORE rejecting malformed/non-dict arguments so
+            # unauthorized or rate-limited callers cannot probe validation.
+            sec.authorize(name, required_cap)
+            if arguments is not None and not isinstance(arguments, dict):
+                raise TomMCPError(
+                    "VALIDATION_ERROR", "Tool arguments must be a JSON object."
+                )
+            args = arguments if isinstance(arguments, dict) else {}
+
             if name == "tom_status":
-                sec.authorize("tom_status", Capability.TOOL_INVOKE)
                 try:
                     parsed_status = TomStatusInput.model_validate(args)
                 except ValidationError as exc:
@@ -1313,7 +1439,6 @@ def build_tom_mcp_server(
                 return True, TomStatusOutput.model_validate(raw).model_dump()
 
             if name == "tom_search_memory":
-                sec.authorize("tom_search_memory", Capability.MEMORY_READ)
                 try:
                     parsed_mem = TomSearchMemoryInput.model_validate(args)
                 except ValidationError as exc:
@@ -1333,7 +1458,6 @@ def build_tom_mcp_server(
                 )
                 return True, TomSearchMemoryOutput.model_validate(raw).model_dump()
 
-            sec.authorize("tom_ask", Capability.TOOL_INVOKE)
             try:
                 parsed_ask = TomAskInput.model_validate(args)
             except ValidationError as exc:
