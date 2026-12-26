@@ -37,7 +37,7 @@ Either command starts the STDIO MCP server cleanly with all diagnostic logs dire
 
 Replace `<path-to-tom-venv>` with the path to your local Tom virtual environment. Do not rely on bare `jarvis` unless Tom's virtualenv `bin/` directory is already on your client's `PATH`.
 
-> **Platform scope:** The templates in `mcp-config/` use POSIX paths (`<path-to-tom-venv>/bin/python`, `<path-to-tom-venv>/bin/jarvis`), which are the verified paths on Linux/macOS. On Windows (not live-tested in this environment), adjust the executable path to `<path-to-tom-venv>\\Scripts\\python.exe` or `<path-to-tom-venv>\\Scripts\\jarvis.exe` inside JSON.
+> **Platform scope:** The templates in `mcp-config/` use POSIX paths (`<path-to-tom-venv>/bin/python`, `<path-to-tom-venv>/bin/jarvis`), verified on Linux (macOS and Windows were not live-tested in this environment). On Windows, adjust the executable path to `<path-to-tom-venv>\\Scripts\\python.exe` or `<path-to-tom-venv>\\Scripts\\jarvis.exe` inside JSON.
 
 ## 3. Client Configuration Templates
 
@@ -47,7 +47,7 @@ All templates in `mcp-config/` use the standard `mcpServers` STDIO JSON format a
 - **`mcp-config/claude-desktop.json`** — Claude Desktop `mcpServers` STDIO configuration using `<path-to-tom-venv>/bin/jarvis mcp serve`.
 - **`mcp-config/cursor.json`** — Cursor `mcpServers` STDIO configuration using `<path-to-tom-venv>/bin/jarvis mcp serve`.
 
-Optional environment variable (only needed if overriding default loopback host):
+Optional environment variables:
 
 - `OLLAMA_HOST`: Must be a loopback `http://` or `https://` URL (e.g., `http://127.0.0.1:11434`). Non-loopback hosts are rejected by `tom_ask` with `CLOUD_FALLBACK_REJECTED`. Note that if `[engine.ollama].host` is explicitly set in `config.toml`, it takes precedence over `OLLAMA_HOST`.
 - `OPENJARVIS_NO_UPDATE_CHECK`: Set to `"1"` in the templates as an extra safeguard (the `mcp` CLI subcommand also skips update checks automatically).
@@ -76,7 +76,7 @@ Optional environment variable (only needed if overriding default loopback host):
 | `Error: the 'mcp' Python SDK is required.` (stderr, exit 1) | Install the optional MCP extra in Tom's venv with `uv sync --extra mcp`. |
 | `Error starting Tom MCP server: ... require_scanners=True ...` (stderr, exit 1) | Build the Rust extension (`openjarvis_rust`) in Tom's venv so fail-closed `BoundaryGuard` scanners are available. |
 | `tom_ask` returns `MODEL_OFFLINE` | Local Ollama is stopped or unreachable. Start Ollama locally; `tom_status` and `tom_search_memory` still work offline. |
-| `tom_ask` returns `CLOUD_FALLBACK_REJECTED` | Tom's configured engine/provider is a cloud provider or `OLLAMA_HOST` is non-loopback. Switch to a local loopback Ollama host. |
+| `tom_ask` returns `CLOUD_FALLBACK_REJECTED` | Tom's configured engine/provider is a cloud provider or `[engine.ollama].host` / `OLLAMA_HOST` is non-loopback. Switch to a local loopback Ollama host. |
 | `tom_status` hits `TIMEOUT` (5.0s) on first cold run | Retry once; the initial call performs lazy Python imports on cold disk cache. |
 | Client fails to spawn `jarvis` | Use the full `<path-to-tom-venv>/bin/python` (with `-m openjarvis.cli mcp serve`) or `<path-to-tom-venv>/bin/jarvis` placeholder replacement. |
 | Malformed JSON-RPC / banner errors on stdout | Confirm your client connects directly to `mcp serve` without wrapper scripts printing to `stdout`. |

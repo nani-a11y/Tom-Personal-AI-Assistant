@@ -76,7 +76,7 @@ Single-turn completion against Tom's **local-only** inference engine (loopback O
 - **Capability:** `tool:invoke`.
 
 **Hard Restrictions on `tom_ask`:**
-- **No cloud fallback:** If Tom is configured with a cloud provider/engine or a non-loopback `OLLAMA_HOST`, `tom_ask` fails with `CLOUD_FALLBACK_REJECTED`.
+- **No cloud fallback:** If Tom is configured with a cloud provider/engine or a non-loopback `[engine.ollama].host` / `OLLAMA_HOST`, `tom_ask` fails with `CLOUD_FALLBACK_REJECTED`.
 - **No tool execution:** Automatic tool calling is strictly disabled (`tools=None`). `tom_ask` cannot run commands, read/write files, browse the web, or invoke other Tom tools.
 - **Offline behavior:** If local Ollama is unreachable, `tom_ask` fails with `MODEL_OFFLINE`.
 
@@ -85,7 +85,7 @@ Single-turn completion against Tom's **local-only** inference engine (loopback O
 - **Rate limit:** `30` requests per minute per tool (burst `10`). Excess calls return `RATE_LIMITED`.
 - **Response size cap:** `262144` bytes (256 KiB UTF-8). Oversized responses are returned as `{"truncated": true, "preview": "..."}`.
 - **Error codes:** `VALIDATION_ERROR`, `PERMISSION_DENIED`, `RATE_LIMITED`, `MODEL_OFFLINE`, `CLOUD_FALLBACK_REJECTED`, `TIMEOUT`, `SECURITY_BLOCKED`, and `INTERNAL_ERROR`.
-- **Wire format note:** Under the `mcp` v1 Python SDK (`FastMCP`), tool errors are returned with `isError: true` and `content[0].text` prefixed with `Error executing tool <name>: ` followed by the JSON error payload `{"error": {"code": "...", "message": "..."}}`. Extract the JSON object if parsing programmatically.
+- **Wire format note:** Tool successes return both JSON text in `content[0].text` and typed `structuredContent` matching each tool's `outputSchema`. Tool errors return `isError: true` with pure JSON `{"error": {"code": "...", "message": "..."}}` in `content[0].text` (no SDK prefix). Inputs enforce strict types and `additionalProperties: false`.
 
 ## What This Skill Does Not Enable
 

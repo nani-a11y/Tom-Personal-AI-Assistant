@@ -161,13 +161,117 @@ class TestTomMCPSecurityAndAdapters:
         assert not ctx.policy.check("mcp", "code:execute")
         assert not ctx.policy.check("mcp", "system:admin")
 
-    def test_rate_limit_blocks_excess_calls(self) -> None:
-        limiter = MagicMock()
-        limiter.check.return_value = False
-        ctx = TomMCPSecurityContext(rate_limiter=limiter)
+    def test_rate_limit_blocks_excess_calls_real_limiter(self) -> None:
+        from openjarvis.security.rate_limiter import RateLimiter
+
+        ctx = TomMCPSecurityContext(rpm=1, burst=2)
+        assert isinstance(ctx.rate_limiter, RateLimiter)
+        # First 2 calls succeed within burst.
+        assert run_tom_status(ctx=ctx)["status"] in ("ok", "degraded")
+        assert run_tom_status(ctx=ctx)["status"] in ("ok", "degraded")
+        # 3rd call is rejected with RATE_LIMITED and retry hint.
         with pytest.raises(TomMCPError) as exc_info:
             run_tom_status(ctx=ctx)
         assert exc_info.value.code == "RATE_LIMITED"
+        assert "Retry after" in exc_info.value.message
+        # Independent tool key is not affected by tom_status exhaustion.
+        mem = MagicMock()
+        mem.retrieve.return_value = []
+        assert (
+            run_tom_search_memory(query="ok", ctx=ctx, memory_getter=lambda: mem)[
+                "count"
+            ]
+            == 0
+        )
+
+    def test_rate_limit_fails_closed_on_anomaly_or_exception(self) -> None:
+        for bad_return in (None, "yes", (123, 1.0), (), object()):
+            limiter = MagicMock()
+            limiter.check.return_value = bad_return
+            ctx = TomMCPSecurityContext(rate_limiter=limiter)
+            with pytest.raises(TomMCPError) as exc_info:
+                run_tom_status(ctx=ctx)
+            assert exc_info.value.code == "RATE_LIMITED"
+
+        broken = MagicMock()
+        broken.check.side_effect = RuntimeError("boom")
+        ctx = TomMCPSecurityContext(rate_limiter=broken)
+        with pytest.raises(TomMCPError) as exc_info:
+            run_tom_status(ctx=ctx)
+        assert exc_info.value.code == "RATE_LIMITED"
+
+    def test_rate_limit_fallback_token_bucket(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import builtins
+
+        real_import = builtins.__import__
+
+        def _block(name, *args, **kwargs):
+            if name == "openjarvis.security.rate_limiter":
+                raise ImportError("no rust rate limiter")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", _block)
+        ctx = TomMCPSecurityContext(rpm=60, burst=1)
+        assert run_tom_status(ctx=ctx)["status"] in ("ok", "degraded")
+        with pytest.raises(TomMCPError) as exc_info:
+            run_tom_status(ctx=ctx)
+        assert exc_info.value.code == "RATE_LIMITED"
+
+    def test_authorize_runs_before_validation_and_unhashable_category(self) -> None:
+        # Exhausted rate limit rejects even invalid inputs.
+        ctx = TomMCPSecurityContext(rpm=60, burst=1)
+        run_tom_status(ctx=ctx)
+        with pytest.raises(TomMCPError) as exc_info:
+            run_tom_status(include_doctor="bad", ctx=ctx)  # type: ignore[arg-type]
+        assert exc_info.value.code == "RATE_LIMITED"
+
+        # Unhashable / non-string category returns VALIDATION_ERROR, not TypeError.
+        fresh_ctx = TomMCPSecurityContext()
+        for bad_cat in (["project"], {"a": 1}, 123, True):
+            with pytest.raises(TomMCPError) as exc_info:
+                run_tom_search_memory(
+                    query="ok",
+                    category=bad_cat,  # type: ignore[arg-type]
+                    ctx=fresh_ctx,
+                )
+            assert exc_info.value.code == "VALIDATION_ERROR"
+
+    def test_probe_normalizes_schemeless_host_and_detects_cloud_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from openjarvis.core.config import load_config
+        from openjarvis.mcp.tom_server import (
+            _probe_local_inference,
+            _resolve_ollama_host,
+        )
+
+        home = tmp_path / "oj_cloud"
+        home.mkdir()
+        (home / "config.toml").write_text(
+            '[engine]\ndefault = "openai"\n', encoding="utf-8"
+        )
+        monkeypatch.setenv("OPENJARVIS_HOME", str(home))
+        load_config.cache_clear()
+        try:
+            res = _probe_local_inference()
+            assert res["local_available"] is False
+            assert res["detail"] == "cloud_engine_configured"
+        finally:
+            load_config.cache_clear()
+
+        home2 = tmp_path / "oj_norm"
+        home2.mkdir()
+        monkeypatch.setenv("OPENJARVIS_HOME", str(home2))
+        monkeypatch.setenv("OLLAMA_HOST", " 127.0.0.1:11434/ ")
+        load_config.cache_clear()
+        try:
+            url, is_loop = _resolve_ollama_host(load_config())
+            assert is_loop is True
+            assert url == "http://127.0.0.1:11434"
+        finally:
+            load_config.cache_clear()
 
     def test_missing_scanners_fails_closed_with_security_blocked(
         self, monkeypatch: pytest.MonkeyPatch
@@ -248,10 +352,9 @@ class TestTomMCPSecurityAndAdapters:
         assert wrapped.endswith("</untrusted_content>")
         assert secret not in wrapped
         assert "/home/alice" not in wrapped
-        assert (
-            "DELIMITER_NEUTRALIZED" in wrapped
-            or "&lt;/untrusted_content&gt;" in wrapped
-        )
+        assert "DELIMITER_NEUTRALIZED" in wrapped
+        assert "&lt;/untrusted_content&gt;" in wrapped
+        assert "<|system|>" not in wrapped
 
     def test_tom_status_works_when_services_offline_and_masks_paths(self) -> None:
         result = run_tom_status(include_doctor=True)
@@ -342,32 +445,138 @@ class TestTomMCPStdioProtocol:
             async with stdio_client(params, errlog=errlog) as (read, write):
                 async with ClientSession(read, write) as session:
                     init_res = await session.initialize()
-                    assert init_res.serverInfo.name == "tom-personal-ai-assistant"
+                    server_info = getattr(init_res, "serverInfo", None) or getattr(
+                        init_res, "server_info"
+                    )
+                    assert server_info.name == "tom-personal-ai-assistant"
+                    from openjarvis import __version__
+
+                    assert server_info.version == __version__
 
                     listed = await session.list_tools()
-                    names = {t.name for t in listed.tools}
-                    assert names == {"tom_status", "tom_search_memory", "tom_ask"}
+                    by_name = {t.name: t for t in listed.tools}
+                    assert set(by_name) == {
+                        "tom_status",
+                        "tom_search_memory",
+                        "tom_ask",
+                    }
+                    # Strict schemas: additionalProperties: false and object outputs.
+                    for tool in by_name.values():
+                        in_schema = getattr(tool, "inputSchema", None) or getattr(
+                            tool, "input_schema"
+                        )
+                        out_schema = getattr(tool, "outputSchema", None) or getattr(
+                            tool, "output_schema"
+                        )
+                        assert in_schema.get("additionalProperties") is False
+                        assert out_schema.get("type") == "object"
+                        assert "result" not in out_schema.get("properties", {})
 
                     status_res = await session.call_tool("tom_status", {})
                     assert not _is_error_result(status_res)
                     payload = json.loads(status_res.content[0].text)
                     assert payload["status"] in ("ok", "degraded")
+                    structured = getattr(status_res, "structuredContent", None)
+                    if structured is None:
+                        structured = getattr(status_res, "structured_content", None)
+                    assert isinstance(structured, dict)
+                    assert structured["status"] == payload["status"]
 
+                    # Unknown tool rejected with pure JSON (no SDK prefix).
                     unknown_res = await session.call_tool("shell_exec", {})
                     assert _is_error_result(unknown_res)
+                    unknown_err = json.loads(unknown_res.content[0].text)
+                    assert unknown_err["error"]["code"] == "PERMISSION_DENIED"
+
+                    # Extra property rejected (additionalProperties: false).
+                    extra_res = await session.call_tool("tom_status", {"extra": 1})
+                    assert _is_error_result(extra_res)
+                    extra_err = json.loads(extra_res.content[0].text)
+                    assert extra_err["error"]["code"] == "VALIDATION_ERROR"
+
+                    # Bool coercion rejected (top_k: true must NOT coerce to 1).
+                    coerced_res = await session.call_tool(
+                        "tom_search_memory", {"query": "hi", "top_k": True}
+                    )
+                    assert _is_error_result(coerced_res)
+                    coerced_err = json.loads(coerced_res.content[0].text)
+                    assert coerced_err["error"]["code"] == "VALIDATION_ERROR"
 
                     bad_mem = await session.call_tool(
                         "tom_search_memory", {"query": ""}
                     )
                     assert _is_error_result(bad_mem)
-                    assert "VALIDATION_ERROR" in bad_mem.content[0].text
+                    bad_mem_err = json.loads(bad_mem.content[0].text)
+                    assert bad_mem_err["error"]["code"] == "VALIDATION_ERROR"
 
                     bad_ask = await session.call_tool("tom_ask", {"prompt": ""})
                     assert _is_error_result(bad_ask)
-                    assert "VALIDATION_ERROR" in bad_ask.content[0].text
+                    bad_ask_err = json.loads(bad_ask.content[0].text)
+                    assert bad_ask_err["error"]["code"] == "VALIDATION_ERROR"
 
         stderr_text = errlog_path.read_text(encoding="utf-8")
         assert "Traceback" not in stderr_text
+
+    @pytest.mark.asyncio
+    async def test_concurrent_tom_ask_does_not_block_tom_status(self) -> None:
+        import asyncio
+        import time
+
+        import anyio
+        from mcp.client.session import ClientSession
+        from mcp.shared.message import SessionMessage
+
+        from openjarvis.mcp.tom_server import build_tom_mcp_server
+
+        def _slow_engine():
+            eng = MagicMock()
+            eng.name = "ollama"
+            eng.is_cloud = False
+            eng.health.return_value = True
+
+            def _gen(*_args, **_kwargs):
+                time.sleep(0.8)
+                return {
+                    "content": "slow-reply",
+                    "model": "qwen2.5:3b",
+                    "usage": {
+                        "prompt_tokens": 1,
+                        "completion_tokens": 1,
+                        "total_tokens": 2,
+                    },
+                }
+
+            eng.generate.side_effect = _gen
+            return eng
+
+        server = build_tom_mcp_server(engine_factory=_slow_engine)
+        c2s_send, c2s_recv = anyio.create_memory_object_stream[
+            SessionMessage | Exception
+        ](16)
+        s2c_send, s2c_recv = anyio.create_memory_object_stream[
+            SessionMessage | Exception
+        ](16)
+
+        async def _run_server() -> None:
+            await server.run(c2s_recv, s2c_send, server.create_initialization_options())
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(_run_server)
+            async with ClientSession(s2c_recv, c2s_send) as session:
+                await session.initialize()
+                ask_task = asyncio.create_task(
+                    session.call_tool("tom_ask", {"prompt": "slow test"})
+                )
+                await asyncio.sleep(0.05)
+                t0 = time.monotonic()
+                status_res = await session.call_tool("tom_status", {})
+                status_elapsed = time.monotonic() - t0
+                ask_res = await ask_task
+
+                assert not _is_error_result(status_res)
+                assert not _is_error_result(ask_res)
+                assert status_elapsed < 0.75
+            tg.cancel_scope.cancel()
 
 
 class TestTomMCPProxyIsolation:
@@ -512,8 +721,10 @@ class TestTomMCPProxyIsolation:
 
         isolated = OllamaEngine(host="https://127.0.0.1:11434", trust_env=False)
         default_engine = OllamaEngine(host="https://127.0.0.1:11434")
+        isolated_async = isolated._make_async_client()
         try:
             assert isolated._client._mounts == {}
+            assert isolated_async._mounts == {}
             assert isolated._trust_env is False
             assert default_engine._trust_env is True
             if proxy_var.lower() in ("https_proxy", "all_proxy"):

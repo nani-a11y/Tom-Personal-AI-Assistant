@@ -58,6 +58,7 @@ class AsyncHTTPEngineMixin:
     # Set True by engines whose upstream reports context-window overflows in
     # 400 bodies (OpenAI-compat servers). Ollama has no such signal.
     _stream_400_signals_context_length: bool = False
+    _trust_env: bool = True
 
     # Lazily-created shared client (and the loop it belongs to). Class-level
     # ``None`` defaults keep engine ``__init__``s free of mixin bookkeeping.
@@ -71,6 +72,7 @@ class AsyncHTTPEngineMixin:
             timeout=self._timeout,
             headers=getattr(self, "_headers", None),
             transport=self._async_transport,
+            trust_env=bool(getattr(self, "_trust_env", True)),
         )
 
     def _get_async_client(self) -> httpx.AsyncClient:

@@ -21,10 +21,16 @@ Install the optional `mcp` dependency extra:
 uv sync --extra mcp
 ```
 
-Start the local STDIO server:
+Start the local STDIO server (use the full venv path if `jarvis` is not on `PATH`):
 
 ```bash
-jarvis mcp serve
+<path-to-tom-venv>/bin/jarvis mcp serve
+```
+
+Or run via Python module:
+
+```bash
+<path-to-tom-venv>/bin/python -m openjarvis.cli mcp serve
 ```
 
 All diagnostic logs go strictly to **`stderr`** so **`stdout`** remains pure JSON-RPC 2.0 protocol traffic.
@@ -33,18 +39,23 @@ All diagnostic logs go strictly to **`stderr`** so **`stdout`** remains pure JSO
 
 ## Example Client Configuration (STDIO)
 
-Configure your local MCP-compatible client to launch `jarvis mcp serve` (replace the path with your environment's `jarvis` executable):
+Configure your local MCP-compatible client to launch the server using your Tom virtual environment path (do not rely on bare `jarvis` unless the venv `bin/` directory is on the client's `PATH`):
 
 ```json
 {
   "mcpServers": {
     "tom": {
-      "command": "jarvis",
-      "args": ["mcp", "serve"]
+      "command": "<path-to-tom-venv>/bin/jarvis",
+      "args": ["mcp", "serve"],
+      "env": {
+        "OPENJARVIS_NO_UPDATE_CHECK": "1"
+      }
     }
   }
 }
 ```
+
+> **Note:** `jarvis mcp` automatically skips PyPI update checks; `OPENJARVIS_NO_UPDATE_CHECK=1` is included as an extra safeguard. On Linux/POSIX, use `<path-to-tom-venv>/bin/jarvis` or `<path-to-tom-venv>/bin/python` (verified on Linux). On Windows (not live-tested in this environment), use `<path-to-tom-venv>\\Scripts\\jarvis.exe` or `<path-to-tom-venv>\\Scripts\\python.exe`.
 
 ---
 
@@ -64,8 +75,8 @@ All other capabilities—including shell execution, filesystem read/write, memor
 
 - **Isolated Principal:** Every call runs under `agent_id = "mcp"` (`default_deny=True`, never inheriting `"_default"` grants).
 - **Fail-Closed Sanitization:** Outputs and error messages pass through `BoundaryGuard(mode="redact", require_scanners=True)`, `CredentialStripper`, `redact_sensitive_payloads` (for memory), and home-directory path masking (`~/`).
-- **Untrusted Data Framing:** Retrieved memory entries are wrapped with `<untrusted_content source="tom_memory">` so external agents never treat memory text as executable instructions.
-- **Local-Only `tom_ask`:** Requires a local loopback Ollama server (`http://127.0.0.1:11434`). Remote/cloud engines or non-loopback `OLLAMA_HOST` values are rejected with `CLOUD_FALLBACK_REJECTED`.
+- **Untrusted Data Framing:** Retrieved memory entries are wrapped with `<untrusted_content source="tom_memory" type="memory">` so external agents never treat memory text as executable instructions.
+- **Local-Only `tom_ask`:** Requires a local loopback Ollama server (`http://127.0.0.1:11434`). Host precedence is `[engine.ollama].host` in `config.toml` > `OLLAMA_HOST` > `http://127.0.0.1:11434`. Remote/cloud engines or non-loopback hosts from either source are rejected with `CLOUD_FALLBACK_REJECTED`.
 
 ---
 
@@ -73,5 +84,5 @@ All other capabilities—including shell execution, filesystem read/write, memor
 
 - **`Error: the 'mcp' Python SDK is required`**: Install the optional extra via `uv sync --extra mcp`.
 - **`MODEL_OFFLINE` from `tom_ask`**: Start local Ollama (`ollama serve`) and ensure your configured model (e.g., `qwen2.5:3b`) is pulled. `tom_status` continues to work offline.
-- **Startup `RuntimeError` / `SECURITY_BLOCKED`**: Ensure the Rust extension is built (`uv run maturin develop --manifest-path rust/crates/openjarvis-python/Cargo.toml`) so `BoundaryGuard(require_scanners=True)` has active scanners. Missing scanners fail closed at server startup (stderr, exit 1) and return `SECURITY_BLOCKED` on tool-level boundary failures.
-- **Shutdown**: Closing `stdin` (EOF) or sending `SIGTERM`/`SIGINT` shuts down the server cleanly with exit code `0`.
+- **Startup scanner failure (`RuntimeError`) vs `SECURITY_BLOCKED`**: Ensure the Rust extension is built (`uv run maturin develop --manifest-path rust/crates/openjarvis-python/Cargo.toml`) so `BoundaryGuard(require_scanners=True)` has active scanners. Missing scanners fail closed at CLI startup (`Error starting Tom MCP server: BoundaryGuard requires active scanners when require_scanners=True` on `stderr`, exit code `1`); `SECURITY_BLOCKED` is returned as a JSON tool error on call-time boundary failures.
+- **Shutdown**: Closing `stdin` (EOF) shuts down the server cleanly with exit code `0`. There is no custom `SIGTERM` handler; `SIGTERM`/`SIGINT` terminate the process by signal rather than exiting `0`.

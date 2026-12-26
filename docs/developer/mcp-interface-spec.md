@@ -27,9 +27,9 @@
 | `PERMISSION_DENIED` | Tool Result (`isError: true`) | Principal `"mcp"` lacks required capability |
 | `RATE_LIMITED` | Tool Result (`isError: true`) | Token bucket limit exceeded for `"mcp"` |
 | `MODEL_OFFLINE` | Tool Result (`isError: true`) | Local Ollama/inference engine unreachable |
-| `CLOUD_FALLBACK_REJECTED` | Tool Result (`isError: true`) | Engine resolved to a cloud provider (`is_cloud=True`), rejected by local-only policy |
+| `CLOUD_FALLBACK_REJECTED` | Tool Result (`isError: true`) | Engine resolved to a cloud provider (`is_cloud=True`) or a non-loopback Ollama host (`[engine.ollama].host` > `OLLAMA_HOST`), rejected by local-only policy |
 | `TIMEOUT` | Tool Result (`isError: true`) | Operation exceeded capability timeout budget |
-| `SECURITY_BLOCKED` | Tool Result (`isError: true`) | Output/input blocked by `BoundaryGuard` or scanner unavailability |
+| `SECURITY_BLOCKED` | Tool Result (`isError: true`) | Output/input blocked by `BoundaryGuard` during a tool call (missing scanners at server startup fail closed on `stderr` with exit code `1`) |
 
 ---
 
@@ -88,6 +88,19 @@
         "local_available": { "type": "boolean" },
         "engine": { "type": ["string", "null"] },
         "detail": { "type": ["string", "null"] }
+      }
+    },
+    "doctor": {
+      "type": ["array", "null"],
+      "description": "Present when include_doctor is true.",
+      "items": {
+        "type": "object",
+        "required": ["name", "status", "message"],
+        "properties": {
+          "name": { "type": "string" },
+          "status": { "type": "string" },
+          "message": { "type": "string" }
+        }
       }
     }
   }
