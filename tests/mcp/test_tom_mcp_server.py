@@ -307,15 +307,50 @@ class TestTomMCPSecurityAndAdapters:
             run_tom_ask(prompt="hello\x07world", ctx=ctx)
         assert exc_info.value.code == "VALIDATION_ERROR"
 
-    def test_format_ok_payload_enforces_byte_cap_with_escaping(self) -> None:
-        from openjarvis.mcp.tom_server import MAX_RESPONSE_BYTES, _format_ok_payload
+    def test_tom_status_maps_systemd_and_desktop_launcher_fields(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import openjarvis.desktop.service as desktop_service
 
-        # Quotes expand when JSON-encoded inside the truncation wrapper.
-        payload = {"data": '"' * (MAX_RESPONSE_BYTES + 1000)}
-        out = _format_ok_payload(payload)
-        assert len(out.encode("utf-8")) <= MAX_RESPONSE_BYTES
-        parsed = json.loads(out)
-        assert parsed["truncated"] is True
+        monkeypatch.setattr(
+            desktop_service,
+            "get_tom_status",
+            lambda: {
+                "running": True,
+                "systemd_service_active": True,
+                "desktop_launcher_installed": True,
+            },
+        )
+        result = run_tom_status(include_doctor=False)
+        assert result["voice_daemon"] == {
+            "running": True,
+            "systemd_active": True,
+            "desktop_installed": True,
+        }
+
+    def test_tom_ask_temperature_json_schema_uses_minimum_maximum(self) -> None:
+        import jsonschema
+
+        from openjarvis.mcp.tom_server import TomAskInput
+
+        schema = TomAskInput.model_json_schema()
+        temp_schema = schema["properties"]["temperature"]
+        assert "ge" not in temp_schema
+        assert "le" not in temp_schema
+        branches = temp_schema.get("anyOf", [])
+        assert len(branches) == 2
+        for branch in branches:
+            assert branch["minimum"] == 0
+            assert branch["maximum"] == 1
+
+        # JSON Schema itself rejects out-of-range values and accepts boundaries.
+        jsonschema.validate({"prompt": "hi", "temperature": 0}, schema)
+        jsonschema.validate({"prompt": "hi", "temperature": 0.3}, schema)
+        jsonschema.validate({"prompt": "hi", "temperature": 1.0}, schema)
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({"prompt": "hi", "temperature": 5.0}, schema)
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({"prompt": "hi", "temperature": -0.1}, schema)
 
     def test_tom_ask_bounds_json_escaped_response_and_preserves_schema(self) -> None:
         from openjarvis.mcp.tom_server import (
