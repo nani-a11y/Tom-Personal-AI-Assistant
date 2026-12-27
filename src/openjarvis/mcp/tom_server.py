@@ -1,6 +1,6 @@
 """Standalone local STDIO MCP server for Tom Personal AI Assistant.
 
-Exposes an explicit, hard-coded allowlist of eight capabilities to local
+Exposes an explicit, hard-coded allowlist of nine capabilities to local
 MCP-compatible clients without exposing Tom's internal tool registry:
 
 - ``tom_status``: Read-only operational status (works offline).
@@ -9,6 +9,7 @@ MCP-compatible clients without exposing Tom's internal tool registry:
 - ``tom_list_tasks``: Read-only listing of user and personal tasks.
 - ``tom_create_note``: Scoped Markdown note creation under ``~/.openjarvis/notes/``.
 - ``tom_create_task``: Isolated non-executable personal task creation.
+- ``tom_update_task``: Scoped editing of open personal task fields.
 - ``tom_complete_task``: Idempotent ``open -> completed`` personal task transition.
 - ``tom_ask``: Controlled local-only LLM invocation (no cloud fallback, no tools).
 
@@ -46,6 +47,7 @@ from pydantic import (
     StrictStr,
     ValidationError,
     field_validator,
+    model_validator,
 )
 
 from openjarvis import __version__ as _OPENJARVIS_VERSION
@@ -70,11 +72,12 @@ TOOL_CAPABILITIES: Dict[str, Capability] = {
     "tom_list_tasks": Capability.TASKS_READ,
     "tom_create_note": Capability.NOTES_WRITE,
     "tom_create_task": Capability.TASKS_WRITE,
+    "tom_update_task": Capability.TASKS_WRITE,
     "tom_complete_task": Capability.TASKS_WRITE,
     "tom_ask": Capability.TOOL_INVOKE,
 }
 _WRITE_RATE_LIMITED_TOOLS = frozenset(
-    {"tom_create_note", "tom_create_task", "tom_complete_task"}
+    {"tom_create_note", "tom_create_task", "tom_update_task", "tom_complete_task"}
 )
 TOM_MCP_ALLOWED_TOOLS = frozenset(TOOL_CAPABILITIES.keys())
 TOM_MCP_SERVER_NAME = "tom-personal-ai-assistant"
@@ -467,6 +470,72 @@ class TomCreateNoteOutput(BaseModel):
     tags: List[str]
 
 
+def _validate_personal_task_title(value: str) -> str:
+    if not value.strip():
+        raise ValueError("title must be a non-empty string.")
+    if _SINGLE_LINE_CONTROL_CHAR_RE.search(value):
+        raise ValueError("title must not contain control characters.")
+    try:
+        value.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ValueError("title must be valid UTF-8.") from exc
+    return value.strip()
+
+
+def _validate_personal_task_description(value: str) -> str:
+    if _CONTROL_CHAR_RE.search(value):
+        raise ValueError("description must not contain control characters.")
+    try:
+        encoded = value.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ValueError("description must be valid UTF-8.") from exc
+    if len(encoded) > MAX_PERSONAL_TASK_DESC_BYTES:
+        raise ValueError(
+            "description exceeds maximum UTF-8 byte limit "
+            f"({MAX_PERSONAL_TASK_DESC_BYTES})."
+        )
+    return value
+
+
+def _validate_personal_task_due_date(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    from datetime import date
+
+    if not _ISO_DATE_RE.fullmatch(value):
+        raise ValueError("due_date must be an ISO-8601 calendar date (YYYY-MM-DD).")
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("due_date must be a valid calendar date.") from exc
+    return value
+
+
+def _validate_personal_task_tags(value: List[str]) -> List[str]:
+    if len(value) > MAX_PERSONAL_TASK_TAGS:
+        raise ValueError(f"tags must contain at most {MAX_PERSONAL_TASK_TAGS} items.")
+    seen: set[str] = set()
+    cleaned: List[str] = []
+    for raw in value:
+        if not raw.strip():
+            raise ValueError("tags must not contain empty strings.")
+        if len(raw) > MAX_PERSONAL_TASK_TAG_CHARS:
+            raise ValueError(
+                f"Each tag must be at most {MAX_PERSONAL_TASK_TAG_CHARS} chars."
+            )
+        if _SINGLE_LINE_CONTROL_CHAR_RE.search(raw):
+            raise ValueError("tags must not contain control characters.")
+        try:
+            raw.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("tags must be valid UTF-8.") from exc
+        tag = raw.strip()
+        if tag not in seen:
+            seen.add(tag)
+            cleaned.append(tag)
+    return cleaned
+
+
 class TomCreateTaskInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -481,80 +550,105 @@ class TomCreateTaskInput(BaseModel):
     @field_validator("title")
     @classmethod
     def _validate_title(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("title must be a non-empty string.")
-        if _SINGLE_LINE_CONTROL_CHAR_RE.search(value):
-            raise ValueError("title must not contain control characters.")
-        try:
-            value.encode("utf-8", errors="strict")
-        except UnicodeEncodeError as exc:
-            raise ValueError("title must be valid UTF-8.") from exc
-        return value.strip()
+        return _validate_personal_task_title(value)
 
     @field_validator("description")
     @classmethod
     def _validate_description(cls, value: str) -> str:
-        if _CONTROL_CHAR_RE.search(value):
-            raise ValueError("description must not contain control characters.")
-        try:
-            encoded = value.encode("utf-8", errors="strict")
-        except UnicodeEncodeError as exc:
-            raise ValueError("description must be valid UTF-8.") from exc
-        if len(encoded) > MAX_PERSONAL_TASK_DESC_BYTES:
-            raise ValueError(
-                "description exceeds maximum UTF-8 byte limit "
-                f"({MAX_PERSONAL_TASK_DESC_BYTES})."
-            )
-        return value
+        return _validate_personal_task_description(value)
 
     @field_validator("due_date")
     @classmethod
     def _validate_due_date(cls, value: Optional[str]) -> Optional[str]:
-        if value is None:
-            return None
-        from datetime import date
-
-        if not _ISO_DATE_RE.fullmatch(value):
-            raise ValueError("due_date must be an ISO-8601 calendar date (YYYY-MM-DD).")
-        try:
-            date.fromisoformat(value)
-        except ValueError as exc:
-            raise ValueError("due_date must be a valid calendar date.") from exc
-        return value
+        return _validate_personal_task_due_date(value)
 
     @field_validator("tags")
     @classmethod
     def _validate_tags(cls, value: List[str]) -> List[str]:
-        if len(value) > MAX_PERSONAL_TASK_TAGS:
-            raise ValueError(
-                f"tags must contain at most {MAX_PERSONAL_TASK_TAGS} items."
-            )
-        seen: set[str] = set()
-        cleaned: List[str] = []
-        for raw in value:
-            if not raw.strip():
-                raise ValueError("tags must not contain empty strings.")
-            if len(raw) > MAX_PERSONAL_TASK_TAG_CHARS:
-                raise ValueError(
-                    f"Each tag must be at most {MAX_PERSONAL_TASK_TAG_CHARS} chars."
-                )
-            if _SINGLE_LINE_CONTROL_CHAR_RE.search(raw):
-                raise ValueError("tags must not contain control characters.")
-            try:
-                raw.encode("utf-8", errors="strict")
-            except UnicodeEncodeError as exc:
-                raise ValueError("tags must be valid UTF-8.") from exc
-            tag = raw.strip()
-            if tag not in seen:
-                seen.add(tag)
-                cleaned.append(tag)
-        return cleaned
+        return _validate_personal_task_tags(value)
 
 
 class TomCreateTaskOutput(BaseModel):
     success: Literal[True]
     task_id: str
     title: str
+    priority: Literal["low", "normal", "high"]
+    due_date: Optional[str] = None
+    tags: List[str]
+    status: Literal["open"]
+    created_at: str
+
+
+_EDITABLE_PERSONAL_TASK_FIELDS = frozenset(
+    {"title", "description", "priority", "due_date", "tags"}
+)
+
+
+class TomUpdateTaskInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: StrictStr = Field(min_length=18, max_length=18)
+    title: Optional[StrictStr] = Field(
+        default=None, min_length=1, max_length=MAX_PERSONAL_TASK_TITLE_CHARS
+    )
+    description: Optional[StrictStr] = Field(
+        default=None, max_length=MAX_PERSONAL_TASK_DESC_CHARS
+    )
+    priority: Optional[Literal["low", "normal", "high"]] = None
+    due_date: Optional[StrictStr] = None
+    tags: Optional[List[StrictStr]] = Field(
+        default=None, max_length=MAX_PERSONAL_TASK_TAGS
+    )
+
+    @field_validator("task_id")
+    @classmethod
+    def _validate_task_id(cls, value: str) -> str:
+        if not _PERSONAL_TASK_ID_RE.fullmatch(value):
+            raise ValueError("task_id must match format 'ptask_<12 lowercase hex>'.")
+        return value
+
+    @field_validator("title")
+    @classmethod
+    def _validate_title(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return _validate_personal_task_title(value)
+
+    @field_validator("description")
+    @classmethod
+    def _validate_description(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return _validate_personal_task_description(value)
+
+    @field_validator("due_date")
+    @classmethod
+    def _validate_due_date(cls, value: Optional[str]) -> Optional[str]:
+        return _validate_personal_task_due_date(value)
+
+    @field_validator("tags")
+    @classmethod
+    def _validate_tags(cls, value: Optional[List[str]]) -> Optional[List[str]]:
+        if value is None:
+            return None
+        return _validate_personal_task_tags(value)
+
+    @model_validator(mode="after")
+    def _validate_non_empty_and_null_semantics(self) -> "TomUpdateTaskInput":
+        supplied = self.model_fields_set & _EDITABLE_PERSONAL_TASK_FIELDS
+        if not supplied:
+            raise ValueError("At least one field must be provided to update.")
+        for field_name in ("title", "description", "priority", "tags"):
+            if field_name in supplied and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null.")
+        return self
+
+
+class TomUpdateTaskOutput(BaseModel):
+    success: Literal[True]
+    task_id: str
+    title: str
+    description: str
     priority: Literal["low", "normal", "high"]
     due_date: Optional[str] = None
     tags: List[str]
@@ -1987,6 +2081,141 @@ def run_tom_create_task(
     )
 
 
+def _execute_tom_update_task(
+    *,
+    task_id: str,
+    fields_to_update: Dict[str, Any],
+    sec: TomMCPSecurityContext,
+    personal_task_store_getter: Optional[Callable[[], Any]] = None,
+    personal_tasks_db_path: Optional[Path] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
+    """Scan and atomically update editable fields of an open personal task."""
+    import sqlite3
+
+    from openjarvis.core.config import DEFAULT_CONFIG_DIR
+    from openjarvis.mcp.personal_tasks import _UNSET, TaskNotEditableError
+
+    dest = "mcp:tom_update_task"
+    # Fail-closed content scanning BEFORE touching disk or checking DB existence.
+    if "title" in fields_to_update and isinstance(fields_to_update["title"], str):
+        sec.reject_sensitive_content(
+            fields_to_update["title"], destination=f"{dest}:title"
+        )
+    if "description" in fields_to_update and isinstance(
+        fields_to_update["description"], str
+    ):
+        sec.reject_sensitive_content(
+            fields_to_update["description"], destination=f"{dest}:description"
+        )
+    if "tags" in fields_to_update and isinstance(fields_to_update["tags"], list):
+        for tag in fields_to_update["tags"]:
+            sec.reject_sensitive_content(tag, destination=f"{dest}:tag")
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise TomMCPError("TIMEOUT", "Task update cancelled before write.")
+
+    owns_store = personal_task_store_getter is None
+    if owns_store:
+        target = (
+            Path(personal_tasks_db_path)
+            if personal_tasks_db_path is not None
+            else DEFAULT_CONFIG_DIR / "personal_tasks.db"
+        )
+        # Never create an empty personal_tasks.db when updating a missing task.
+        if not target.is_file():
+            raise TomMCPError("NOT_FOUND", f"Personal task '{task_id}' was not found.")
+
+    store: Any = None
+    try:
+        try:
+            store = (
+                personal_task_store_getter()
+                if not owns_store
+                else _get_default_personal_task_store(
+                    db_path=personal_tasks_db_path, read_only=False
+                )
+            )
+            updated = store.update_task(
+                task_id=task_id,
+                title=fields_to_update.get("title", _UNSET),
+                description=fields_to_update.get("description", _UNSET),
+                priority=fields_to_update.get("priority", _UNSET),
+                due_date=fields_to_update.get("due_date", _UNSET),
+                tags=fields_to_update.get("tags", _UNSET),
+                cancel_event=cancel_event,
+            )
+        except KeyError as exc:
+            raise TomMCPError(
+                "NOT_FOUND", f"Personal task '{task_id}' was not found."
+            ) from exc
+        except TaskNotEditableError as exc:
+            raise TomMCPError(
+                "TASK_COMPLETED", "Completed personal tasks cannot be edited."
+            ) from exc
+        except RuntimeError as exc:
+            if "cancelled" in str(exc).lower():
+                raise TomMCPError(
+                    "TIMEOUT", "Task update cancelled before write."
+                ) from exc
+            raise TomMCPError("INTERNAL_ERROR", "Task update failed.") from exc
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            raise TomMCPError("INTERNAL_ERROR", "Task update failed.") from exc
+
+        return {
+            "success": True,
+            "task_id": updated.id,
+            "title": updated.title,
+            "description": updated.description,
+            "priority": updated.priority,
+            "due_date": updated.due_date,
+            "tags": updated.tags,
+            "status": "open",
+            "created_at": updated.created_at,
+        }
+    finally:
+        if owns_store and store is not None:
+            close_fn = getattr(store, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+
+
+def run_tom_update_task(
+    *,
+    task_id: str,
+    ctx: Optional[TomMCPSecurityContext] = None,
+    personal_task_store_getter: Optional[Callable[[], Any]] = None,
+    personal_tasks_db_path: Optional[Path] = None,
+    timeout_seconds: float = TASKS_TIMEOUT_SECONDS,
+    **updates: Any,
+) -> Dict[str, Any]:
+    """Authorize, validate, scan, and atomically update an open personal task."""
+    sec = ctx or TomMCPSecurityContext()
+    sec.authorize("tom_update_task", Capability.TASKS_WRITE)
+    raw_args: Dict[str, Any] = {"task_id": task_id, **updates}
+    try:
+        parsed = TomUpdateTaskInput.model_validate(raw_args)
+    except ValidationError as exc:
+        raise TomMCPError("VALIDATION_ERROR", _format_validation_error(exc)) from exc
+    supplied = {
+        k: getattr(parsed, k)
+        for k in (parsed.model_fields_set & _EDITABLE_PERSONAL_TASK_FIELDS)
+    }
+    return _run_with_timeout(
+        lambda: _execute_tom_update_task(
+            task_id=parsed.task_id,
+            fields_to_update=supplied,
+            sec=sec,
+            personal_task_store_getter=personal_task_store_getter,
+            personal_tasks_db_path=personal_tasks_db_path,
+        ),
+        timeout_seconds,
+    )
+
+
 def _execute_tom_complete_task(
     *,
     task_id: str,
@@ -2561,6 +2790,20 @@ def build_tom_mcp_server(
         ),
         _make_tool_def(
             Tool,
+            name="tom_update_task",
+            description=(
+                "Update editable fields (title, description, priority, due_date, "
+                "tags) of an existing open personal task in Tom's isolated "
+                "personal task store (~/.openjarvis/personal_tasks.db). Omitted "
+                "fields remain unchanged; explicit due_date=null clears due_date; "
+                "completed tasks cannot be edited."
+            ),
+            input_schema=TomUpdateTaskInput.model_json_schema(),
+            output_schema=TomUpdateTaskOutput.model_json_schema(),
+            annotations=write_annotations,
+        ),
+        _make_tool_def(
+            Tool,
             name="tom_complete_task",
             description=(
                 "Mark an existing open personal task in Tom's isolated personal "
@@ -2825,6 +3068,35 @@ def build_tom_mcp_server(
                 )
                 return True, TomCreateTaskOutput.model_validate(raw).model_dump()
 
+            if name == "tom_update_task":
+                try:
+                    parsed_update = TomUpdateTaskInput.model_validate(args)
+                except ValidationError as exc:
+                    raise TomMCPError(
+                        "VALIDATION_ERROR", _format_validation_error(exc)
+                    ) from exc
+                supplied_fields = {
+                    k: getattr(parsed_update, k)
+                    for k in (
+                        parsed_update.model_fields_set & _EDITABLE_PERSONAL_TASK_FIELDS
+                    )
+                }
+                cancel_ev = threading.Event()
+                raw = await _run_bounded(
+                    write_sem,
+                    lambda: _execute_tom_update_task(
+                        task_id=parsed_update.task_id,
+                        fields_to_update=supplied_fields,
+                        sec=sec,
+                        personal_task_store_getter=personal_task_store_getter,
+                        personal_tasks_db_path=personal_tasks_db_path,
+                        cancel_event=cancel_ev,
+                    ),
+                    TASKS_TIMEOUT_SECONDS,
+                    cancel_event=cancel_ev,
+                )
+                return True, TomUpdateTaskOutput.model_validate(raw).model_dump()
+
             if name == "tom_complete_task":
                 try:
                     parsed_complete = TomCompleteTaskInput.model_validate(args)
@@ -2886,6 +3158,7 @@ def build_tom_mcp_server(
                 "tom_list_tasks": "Task listing failed.",
                 "tom_create_note": "Note creation failed.",
                 "tom_create_task": "Task creation failed.",
+                "tom_update_task": "Task update failed.",
                 "tom_complete_task": "Task completion failed.",
                 "tom_ask": "Local inference failed.",
             }.get(name, "Tool execution failed.")
