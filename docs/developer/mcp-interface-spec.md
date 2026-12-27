@@ -10,10 +10,14 @@
 
 1. **Isolated Principal (`"mcp"`):**
    - `CapabilityPolicy(default_deny=True)` with explicit isolation from `"_default"`.
-   - **Granted:** `memory:read`, `knowledge:read`, `tasks:read`, `tool:invoke`.
+   - **Granted:** `memory:read`, `knowledge:read`, `tasks:read`, `notes:write`, `tool:invoke`.
    - **Explicitly Denied:** `file:read`, `file:write`, `network:fetch`, `code:execute`, `memory:write`, `channel:send`, `schedule:create`, `system:admin`.
-2. **Explicit Allowlist:** Phase 8.1 exposes five tools via `TOOL_CAPABILITIES`: `tom_status`, `tom_search_memory`, `tom_retrieve_knowledge`, `tom_list_tasks`, and `tom_ask`. Mutating tools (`tom_create_note`, `tom_create_task`) remain **deferred** to Phase 8.2+.
-   - *Future note-storage decision (Phase 8.2 design):* When implemented behind explicit write opt-in, `tom_create_note` will store Markdown files under `~/.openjarvis/notes/`.
+2. **Explicit Allowlist:** Phase 8.2 exposes six tools via `TOOL_CAPABILITIES`: `tom_status`, `tom_search_memory`, `tom_retrieve_knowledge`, `tom_list_tasks`, `tom_create_note`, and `tom_ask`. Task creation (`tom_create_task`) and task execution remain **deferred**.
+   - *`tom_create_note` contract (`notes:write`, `5.0s` timeout, `5` req/min / burst `2`, `MAX_CONCURRENT_WRITES=1`):*
+     - **Inputs (`extra="forbid"`, strict UTF-8):** `title` (`1..160` chars, single-line, no control chars), `content` (`1..20,000` chars, `<= 80,000` UTF-8 bytes, no prohibited control chars), optional `tags` (`0..10` strings, each `1..40` chars, deduplicated). No caller-controlled path, directory, or filename is accepted.
+     - **Outputs:** Allowlisted metadata only: `success: true`, `note_id`, `title`, `relative_path` (relative to `~/.openjarvis/notes/`), `created_at` (ISO-8601 UTC), `tags`.
+     - **Storage security:** Fixed root `~/.openjarvis/notes/` traversed via `dir_fd` + `O_NOFOLLOW` (symlinked base/parent/root rejected), exclusive atomic creation (`O_CREAT | O_EXCL`, never overwrites), restrictive modes (`0700` dir, `0600` file), `fsync` + cleanup on write failure, YAML-safe JSON-escaped frontmatter.
+     - **Content security:** `CredentialStripper` + `BoundaryGuard(mode="block", require_scanners=True)` block detected secrets/PII or scanner failures with `SECURITY_BLOCKED` before touching disk (user content is never silently modified).
 3. **Output & Error Boundary:** All responses and error messages pass through fail-closed `BoundaryGuard` (`mode="redact"` or `"block"`, `require_scanners=True`) and `CredentialStripper`. No raw tracebacks or sensitive local home paths are returned.
 
 ---
