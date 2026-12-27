@@ -26,7 +26,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Tuple, Union
 
-from PIL import Image, ImageOps
+try:
+    from PIL import Image, ImageOps
+except ImportError:  # pragma: no cover - optional runtime dependency
+    Image = None  # type: ignore[assignment]
+    ImageOps = None  # type: ignore[assignment]
 
 from openjarvis.security.boundary import BoundaryGuard
 from openjarvis.security.credential_stripper import CredentialStripper
@@ -256,6 +260,11 @@ def _decode_safe_image_for_ocr(
     magic_fmt = detect_image_format(raw_bytes)
     warnings_out: list[str] = []
 
+    if Image is None or ImageOps is None:
+        raise OCRBackendUnavailableError(
+            "Pillow is required for OCR image decoding. "
+            "Install it with: uv pip install pillow"
+        )
     with warnings.catch_warnings():
         warnings.simplefilter("error", Image.DecompressionBombWarning)
         img = Image.open(io.BytesIO(raw_bytes))

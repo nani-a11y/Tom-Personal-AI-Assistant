@@ -302,17 +302,21 @@ class LocalVisionService:
         except Exception:
             err = "Local Ollama service is unreachable."
 
-        has_display = bool(
-            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-        )
-        screenshot_ok = bool(shutil.which("import") and has_display)
-        if not screenshot_ok:
+        has_x11 = bool(os.environ.get("DISPLAY"))
+        has_wayland_only = bool(os.environ.get("WAYLAND_DISPLAY")) and not has_x11
+        screenshot_ok = bool(shutil.which("import") and has_x11)
+        if not screenshot_ok and has_x11:
             try:
                 from PIL import ImageGrab  # noqa: F401
 
-                screenshot_ok = has_display
+                screenshot_ok = True
             except ImportError:
                 screenshot_ok = False
+        if has_wayland_only and not err:
+            err = (
+                "Native Wayland screenshot capture is not verified "
+                "(requires XWayland DISPLAY or xdg-desktop-portal)."
+            )
         camera_ok = bool(shutil.which("ffmpeg"))
 
         return VisionStatus(

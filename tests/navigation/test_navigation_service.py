@@ -24,7 +24,10 @@ from openjarvis.navigation.models import (
     UnsupportedTravelModeError,
 )
 from openjarvis.navigation.offline_provider import OfflineNavigationProvider
-from openjarvis.navigation.permissions import LocationAuthorizationGate, redact_coordinates
+from openjarvis.navigation.permissions import (
+    LocationAuthorizationGate,
+    redact_coordinates,
+)
 from openjarvis.navigation.service import NavigationService
 
 
@@ -48,28 +51,53 @@ class TestLocationAuthorizationGate(unittest.TestCase):
         self.assertFalse(gate.is_location_authorized(session_id="session_123"))
 
     def test_human_interactive_token_authorization(self) -> None:
-        gate = LocationAuthorizationGate()
-        valid_token = HumanInteractiveToken(
-            token_id="tok_1",
-            action_type="location_access",
-            target="current_location",
-            action_id="act_1",
-            expires_at="2099-01-01T00:00:00Z",
-            source="terminal",
-            signature="sig_1",
-        )
-        self.assertTrue(gate.is_location_authorized(token=valid_token))
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
 
-        nav_token = HumanInteractiveToken(
-            token_id="tok_2",
-            action_type="navigation",
-            target="current_location",
-            action_id="act_2",
-            expires_at="2099-01-01T00:00:00Z",
-            source="terminal",
-            signature="sig_2",
-        )
-        self.assertTrue(gate.is_location_authorized(token=nav_token))
+        from openjarvis.automation.permissions import PermissionManager
+        from openjarvis.tools.approval_store import ApprovalStore
+
+        with tempfile.TemporaryDirectory() as td:
+            store = ApprovalStore(Path(td) / "approvals.db")
+            pm = PermissionManager(approval_store=store)
+            gate = LocationAuthorizationGate(permission_manager=pm)
+
+            def _mint(action_type: str) -> HumanInteractiveToken:
+                pending = store.queue_action(
+                    action_type=action_type,
+                    description=f"Test {action_type}",
+                    payload={"target": "current_location"},
+                    permission_key=f"loc:{action_type}",
+                    tier="high",
+                )
+                cb = pm.create_cli_confirmation_callback()
+                with (
+                    patch("sys.stdin.isatty", return_value=True),
+                    patch("click.confirm", return_value=True),
+                ):
+                    return cb(f"Allow {action_type}", action_id=pending.id)
+
+            valid_token = _mint("location_access")
+            self.assertTrue(gate.is_location_authorized(token=valid_token))
+            # Non-consuming check preserves single-use token until required
+            gate.require_location_authorization(token=valid_token)
+            # Replay must be rejected after consumption
+            self.assertFalse(gate.is_location_authorized(token=valid_token))
+
+            nav_token = _mint("navigation")
+            self.assertTrue(gate.is_location_authorized(token=nav_token))
+
+            forged_token = HumanInteractiveToken(
+                token_id="tok_forged",
+                action_type="location_access",
+                target="current_location",
+                action_id="act_forged",
+                expires_at="2099-01-01T00:00:00Z",
+                source="terminal",
+                signature="sig_forged",
+            )
+            self.assertFalse(gate.is_location_authorized(token=forged_token))
 
         invalid_token = HumanInteractiveToken(
             token_id="tok_3",
@@ -189,7 +217,9 @@ class TestNavigationService(unittest.TestCase):
                 origin=Location(display_name="A", latitude=22.0, longitude=73.0),
                 destination=Location(display_name="B", latitude=22.1, longitude=73.1),
             )
-        self.assertIn("Offline routing engine or map dataset is not installed", str(ctx.exception))
+        self.assertIn(
+            "Offline routing engine or map dataset is not installed", str(ctx.exception)
+        )
 
     def test_get_distance(self) -> None:
         dist_m, dur_s = self.service.get_distance(

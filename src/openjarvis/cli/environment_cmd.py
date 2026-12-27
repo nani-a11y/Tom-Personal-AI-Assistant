@@ -45,7 +45,9 @@ def status_cmd(as_json: bool) -> None:
     click.echo(f"Providers:       {len(providers)}")
     click.echo("Cloud fallback:  disabled")
     for p in providers:
-        click.echo(f"- {p.get('provider_id', 'unknown')}: {p.get('provider_name', '')}")
+        pid = p.get("provider_id", "unknown")
+        tag = " [MOCK]" if "mock" in str(pid).lower() else ""
+        click.echo(f"- {pid}{tag}: {p.get('provider_name', '')}")
 
 
 @environment.command("devices", help="List discovered local smart devices (read-only).")
@@ -53,10 +55,16 @@ def status_cmd(as_json: bool) -> None:
 def devices_cmd(as_json: bool) -> None:
     try:
         svc = _make_service()
+        providers = svc.list_providers()
         devs = svc.list_devices()
     except Exception as exc:
         _handle_error(exc)
         return
+
+    provider_ids = {str(p.get("provider_id", "")) for p in providers}
+    is_mock_only = bool(provider_ids) and all(
+        "mock" in pid.lower() for pid in provider_ids
+    )
 
     if as_json:
         click.echo(
@@ -69,6 +77,8 @@ def devices_cmd(as_json: bool) -> None:
                         "availability": str(
                             getattr(d.availability, "value", d.availability)
                         ),
+                        "mock": is_mock_only
+                        or "mock" in str(getattr(d, "provider_id", "")).lower(),
                     }
                     for d in devs
                 ],
@@ -79,9 +89,19 @@ def devices_cmd(as_json: bool) -> None:
     if not devs:
         click.echo("No smart devices discovered.")
         return
+    if is_mock_only:
+        click.echo(
+            "Note: Using mock_provider (simulated devices). "
+            "Set OPENJARVIS_ENVIRONMENT_PROVIDER for a real local backend."
+        )
     for d in devs:
         avail = getattr(d.availability, "value", d.availability)
-        click.echo(f"- {d.device_id}: {d.name} ({avail})")
+        mock_flag = (
+            " [MOCK]"
+            if (is_mock_only or "mock" in str(getattr(d, "provider_id", "")).lower())
+            else ""
+        )
+        click.echo(f"- {d.device_id}: {d.name} ({avail}){mock_flag}")
 
 
 @environment.command("inspect", help="Inspect one discovered device (read-only).")

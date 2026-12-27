@@ -48,7 +48,7 @@ Built upon the extensible [OpenJarvis](LICENSE-APACHE-2.0) foundation, Tom Perso
 | **Multi-Agent Orchestration** | Task routing, specialist agent templates, and managed agents | 🟢 **Implemented** | Supports tool-calling loops and SSE streaming. |
 | **Memory Architecture** | SQLite FTS5 persistent memory with pure-Python fallback | 🟢 **Implemented** | Optional FAISS / BM25 / ColBERT memory extras available. |
 | **Resource Monitoring** | Memory-pressure monitoring with configurable hysteresis | 🟢 **Implemented** | Prevents state oscillation on 8 GB RAM hosts. |
-| **Tool & Automation** | Local command execution, desktop automation, and workflows | 🟢 **Implemented** | Guarded by `PermissionManager` and confirmation gates. |
+| **Tool & Automation** | Local command execution, desktop automation (foundation), and workflows | 🟡 **Foundation / Implemented** | Core execution implemented; desktop control foundation guarded by `PermissionManager` (live Wayland/macOS/Windows backends deferred). |
 | **API & Server** | FastAPI + Uvicorn server with SSE streaming and auth middleware | 🟢 **Implemented** | Enforces `AuthMiddleware` and `CapabilityPolicy`. |
 | **Security Controls** | `shell=False` execution, process-group reaping, env sanitization | 🟢 **Implemented** | Audited to eliminate managed-agent confirmation bypasses. |
 | **Audio Recovery** | Teardown race fixes, circular pre-roll buffer, barge-in monitoring | 🟡 **Validation Ongoing** | Core race fixes verified; extended hot-plug stress tests pending. |

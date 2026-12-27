@@ -101,15 +101,23 @@ class EnvironmentAuthorizationGate:
         Returns:
             Formatted fingerprint string: "{action_type}:{sha256_prefix}".
         """
-        act_type_str = action_type.value if isinstance(action_type, DeviceActionType) else str(action_type)
+        act_type_str = (
+            action_type.value
+            if isinstance(action_type, DeviceActionType)
+            else str(action_type)
+        )
         dev_clean = str(device_id).strip()
         params = parameters if parameters is not None else {}
-        canonical_payload = json.dumps(params, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        canonical_payload = json.dumps(
+            params, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+        )
         raw = f"{act_type_str}:{dev_clean}:{canonical_payload}".encode("utf-8")
         digest = hashlib.sha256(raw).hexdigest()
         return f"{act_type_str}:{digest[:32]}"
 
-    def _check_boolean_rejection(self, request: DeviceActionRequest, **kwargs: Any) -> None:
+    def _check_boolean_rejection(
+        self, request: DeviceActionRequest, **kwargs: Any
+    ) -> None:
         """Verify that caller has not supplied a boolean flag to bypass or substitute for a token.
 
         Raises:
@@ -121,7 +129,14 @@ class EnvironmentAuthorizationGate:
                 "An authentic HumanInteractiveToken is required."
             )
 
-        forbidden_keys = ("confirm", "explicit_confirm", "force", "confirmed", "bypass", "auth_token")
+        forbidden_keys = (
+            "confirm",
+            "explicit_confirm",
+            "force",
+            "confirmed",
+            "bypass",
+            "auth_token",
+        )
         for key in forbidden_keys:
             if key in kwargs and isinstance(kwargs[key], bool):
                 raise BooleanConfirmationRejectedError(
@@ -151,7 +166,9 @@ class EnvironmentAuthorizationGate:
                 else str(request.action_type)
             )
             dev_clean = request.device_id.strip()
-            fp = self.compute_parameter_fingerprint(request.action_type, dev_clean, request.parameters)
+            fp = self.compute_parameter_fingerprint(
+                request.action_type, dev_clean, request.parameters
+            )
             effective_ttl = max(1, int(ttl_seconds or self._ttl_seconds))
             ttl_hours = effective_ttl / 3600.0
 
@@ -159,9 +176,14 @@ class EnvironmentAuthorizationGate:
                 request.description
                 or f"Device control action '{act_type_str}' on '{dev_clean}'"
             )
+            safe_desc = self._stripper.strip(description)
+            safe_params = {
+                k: (self._stripper.strip(v) if isinstance(v, str) else v)
+                for k, v in request.parameters.items()
+            }
             payload = {
                 "target": dev_clean,
-                "parameters": dict(request.parameters),
+                "parameters": safe_params,
                 "fingerprint": fp,
                 "device_id": dev_clean,
                 "action_type": act_type_str,
@@ -169,7 +191,7 @@ class EnvironmentAuthorizationGate:
 
             pending = self._approval_store.queue_action(
                 action_type=act_type_str,
-                description=description,
+                description=safe_desc,
                 payload=payload,
                 permission_key=fp,
                 tier=TIER_HIGH,
@@ -177,8 +199,12 @@ class EnvironmentAuthorizationGate:
             )
 
             request.action_id = pending.id
-            safe_desc = self._stripper.strip(description)
-            logger.info("Registered pending device control action %s: %s (fp=%s)", pending.id, safe_desc, fp)
+            logger.info(
+                "Registered pending device control action %s: %s (fp=%s)",
+                pending.id,
+                safe_desc,
+                fp,
+            )
             return pending.id
 
     def authorize(
@@ -270,6 +296,10 @@ class EnvironmentAuthorizationGate:
 
             if act_id:
                 act = self._approval_store.get_action(act_id)
+                if not act:
+                    msg = f"Action ID '{act_id}' not found in ApprovalStore; failing closed."
+                    logger.warning(msg)
+                    raise EnvironmentAuthorizationError(msg)
                 if act:
                     if act.status == STATUS_EXECUTED:
                         msg = f"Action ID '{act_id}' in ApprovalStore was already executed (replay attack)."

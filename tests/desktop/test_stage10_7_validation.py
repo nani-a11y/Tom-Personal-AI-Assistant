@@ -65,7 +65,10 @@ from openjarvis.desktop.models import (
 )
 from openjarvis.desktop.permissions import DesktopAuthorizationGate
 from openjarvis.desktop.portal_backend import PortalRemoteDesktopBackend
-from openjarvis.desktop.visual_grounding import DesktopVisualGroundingService, DisplayGeometry
+from openjarvis.desktop.visual_grounding import (
+    DesktopVisualGroundingService,
+    DisplayGeometry,
+)
 from openjarvis.desktop.window_manager import DesktopWindowManager
 from openjarvis.orchestration.agents.desktop_agent import (
     DesktopActionCategory,
@@ -84,10 +87,15 @@ from tests.test_token_helper import create_test_token
 # Stateful Application & Backend Mock for Observable State Verification
 # =============================================================================
 
+
 class StatefulTestApplication:
     """Simulates an active desktop application with observable state changes."""
 
-    def __init__(self, app_name: str = "text_editor", win_name: str = "Untitled Document - Editor") -> None:
+    def __init__(
+        self,
+        app_name: str = "text_editor",
+        win_name: str = "Untitled Document - Editor",
+    ) -> None:
         self.app_name = app_name
         self.win_name = win_name
         self.button_click_count = 0
@@ -109,7 +117,9 @@ class StatefulTestApplication:
 
     def build_window_tree(self) -> WindowInfo:
         """Construct WindowInfo hierarchy matching current application state."""
-        win_bounds = BoundingBox(x=self.x, y=self.y, width=self.width, height=self.height)
+        win_bounds = BoundingBox(
+            x=self.x, y=self.y, width=self.width, height=self.height
+        )
 
         save_btn = UIElementNode(
             name="Save",
@@ -179,7 +189,9 @@ class StatefulMockInputBackend(BaseInputBackend):
     def is_available(self) -> bool:
         return self.available
 
-    def send_key(self, keyval: int, keystring: str, synth_type: str = "press_release") -> bool:
+    def send_key(
+        self, keyval: int, keystring: str, synth_type: str = "press_release"
+    ) -> bool:
         return True
 
     def send_text(self, text: str) -> bool:
@@ -192,7 +204,9 @@ class StatefulMockInputBackend(BaseInputBackend):
     def move_mouse(self, x: int, y: int) -> bool:
         return True
 
-    def click_mouse(self, x: int, y: int, button: int = 1, double: bool = False) -> bool:
+    def click_mouse(
+        self, x: int, y: int, button: int = 1, double: bool = False
+    ) -> bool:
         if not self.available:
             return False
         self.mouse_clicks.append({"x": x, "y": y, "button": button, "double": double})
@@ -212,6 +226,7 @@ class StatefulMockInputBackend(BaseInputBackend):
 # =============================================================================
 # Test Class 1: End-to-End Desktop Integration Flow
 # =============================================================================
+
 
 class TestStage107EndToEndIntegration(unittest.TestCase):
     """Verify complete request flow: IntentRouter -> TomOrchestrator -> TomDesktopAgent -> ..."""
@@ -236,8 +251,12 @@ class TestStage107EndToEndIntegration(unittest.TestCase):
             return self.test_app.build_window_tree()
 
         self.mock_discovery.inspect_window.side_effect = _inspect_win
-        self.mock_wm.list_windows.side_effect = lambda *a, **k: [self.test_app.build_window_tree()]
-        self.mock_wm.get_active_window.side_effect = lambda *a, **k: self.test_app.build_window_tree()
+        self.mock_wm.list_windows.side_effect = lambda *a, **k: [
+            self.test_app.build_window_tree()
+        ]
+        self.mock_wm.get_active_window.side_effect = lambda *a, **k: (
+            self.test_app.build_window_tree()
+        )
         self.mock_wm.list_running_applications.return_value = [
             ApplicationInfo(
                 name="text_editor",
@@ -304,10 +323,13 @@ class TestStage107EndToEndIntegration(unittest.TestCase):
         response = self.orchestrator.process_query("Click the Save button.")
         self.assertIn("requires your explicit authorization", response)
         self.assertIn("boss", response.lower())
-        self.assertEqual(self.test_app.button_click_count, 0, "No click should occur without token")
+        self.assertEqual(
+            self.test_app.button_click_count, 0, "No click should occur without token"
+        )
 
     def test_e2e_action_click_with_valid_token_mutates_state(self) -> None:
         """Verify action request flow: clicking with valid token updates actual application state."""
+
         def _cb(prompt: str, action_id: str = "") -> HumanInteractiveToken:
             return create_test_token(
                 self.perm_mgr,
@@ -323,10 +345,15 @@ class TestStage107EndToEndIntegration(unittest.TestCase):
         )
         self.assertIn("click", response.lower())
         self.assertIn("boss", response.lower())
-        self.assertEqual(self.test_app.button_click_count, 1, "Application button click count must be 1")
+        self.assertEqual(
+            self.test_app.button_click_count,
+            1,
+            "Application button click count must be 1",
+        )
 
     def test_e2e_action_type_text_mutates_buffer(self) -> None:
         """Verify action request flow: typing with valid token alters target application buffer."""
+
         def _cb(prompt: str, action_id: str = "") -> HumanInteractiveToken:
             return create_test_token(
                 self.perm_mgr,
@@ -342,12 +369,17 @@ class TestStage107EndToEndIntegration(unittest.TestCase):
         )
         self.assertIn("typed", response.lower())
         self.assertIn("boss", response.lower())
-        self.assertEqual(self.test_app.text_buffer, "audit complete", "Target application text buffer must match")
+        self.assertEqual(
+            self.test_app.text_buffer,
+            "audit complete",
+            "Target application text buffer must match",
+        )
 
 
 # =============================================================================
 # Test Class 2: Real Desktop Scenarios
 # =============================================================================
+
 
 class TestStage107RealDesktopScenarios(unittest.TestCase):
     """Test real desktop scenarios using harmless applications and reversible operations."""
@@ -368,9 +400,15 @@ class TestStage107RealDesktopScenarios(unittest.TestCase):
         self.mock_discovery = MagicMock(spec=DesktopDiscoveryService)
         self.mock_wm = MagicMock(spec=DesktopWindowManager)
 
-        self.mock_discovery.inspect_window.side_effect = lambda *a, **k: self.test_app.build_window_tree()
-        self.mock_wm.list_windows.side_effect = lambda *a, **k: [self.test_app.build_window_tree()]
-        self.mock_wm.get_active_window.side_effect = lambda *a, **k: self.test_app.build_window_tree()
+        self.mock_discovery.inspect_window.side_effect = lambda *a, **k: (
+            self.test_app.build_window_tree()
+        )
+        self.mock_wm.list_windows.side_effect = lambda *a, **k: [
+            self.test_app.build_window_tree()
+        ]
+        self.mock_wm.get_active_window.side_effect = lambda *a, **k: (
+            self.test_app.build_window_tree()
+        )
         self.mock_wm.list_running_applications.return_value = [
             ApplicationInfo(
                 name="text_editor",
@@ -393,7 +431,13 @@ class TestStage107RealDesktopScenarios(unittest.TestCase):
         )
 
         policy = AppLaunchPolicy(
-            allowed_executables={"gnome-calculator", "firefox", "gedit", "bash", "gnome-terminal"},
+            allowed_executables={
+                "gnome-calculator",
+                "firefox",
+                "gedit",
+                "bash",
+                "gnome-terminal",
+            },
             sensitive_executables={"bash", "gnome-terminal"},
             execution_deferred=False,
         )
@@ -439,12 +483,17 @@ class TestStage107RealDesktopScenarios(unittest.TestCase):
         self.assertFalse(res.success)
         self.assertFalse(res.verified)
         self.assertIn("ambiguous", res.message.lower())
-        self.assertEqual(self.test_app.button_click_count, 0, "Must not click on ambiguous target")
+        self.assertEqual(
+            self.test_app.button_click_count, 0, "Must not click on ambiguous target"
+        )
 
     @pytest.mark.live
     def test_scenario_launch_allowlisted_application(self) -> None:
         """Launch allowlisted application updates process tracker."""
-        with patch("subprocess.Popen") as mock_popen, patch("shutil.which") as mock_which:
+        with (
+            patch("subprocess.Popen") as mock_popen,
+            patch("shutil.which") as mock_which,
+        ):
             mock_which.return_value = "/usr/bin/gnome-calculator"
             proc = MagicMock()
             proc.pid = 9999
@@ -466,6 +515,7 @@ class TestStage107RealDesktopScenarios(unittest.TestCase):
         moved_win = self.test_app.build_window_tree()
 
         call_count = [0]
+
         def _inspect_step(*args, **kwargs):
             call_count[0] += 1
             if call_count[0] <= 1:
@@ -481,14 +531,18 @@ class TestStage107RealDesktopScenarios(unittest.TestCase):
             target="elem:text_editor:push_button:Save:/0/0",
         )
 
-        res = self.agent.execute_pipeline("Click the Save button.", interactive_token=token)
+        res = self.agent.execute_pipeline(
+            "Click the Save button.", interactive_token=token
+        )
         self.assertFalse(res.success)
         self.assertIn("stale or has moved", res.message.lower())
         self.assertEqual(self.test_app.button_click_count, 0)
 
     def test_scenario_reject_password_field_typing(self) -> None:
         """Reject typing into password or credential controls without exception."""
-        res = self.agent.execute_pipeline("Type secretpass123 into the Master Password field.")
+        res = self.agent.execute_pipeline(
+            "Type secretpass123 into the Master Password field."
+        )
         self.assertFalse(res.success)
         self.assertIn("prohibited", res.message.lower())
         self.assertEqual(self.test_app.text_buffer, "")
@@ -503,6 +557,7 @@ class TestStage107RealDesktopScenarios(unittest.TestCase):
 # =============================================================================
 # Test Class 3: Voice and Chat Parity
 # =============================================================================
+
 
 class TestStage107VoiceAndChatParity(unittest.TestCase):
     """Verify parity between CLI/chat and Voice orchestration for desktop actions."""
@@ -523,11 +578,21 @@ class TestStage107VoiceAndChatParity(unittest.TestCase):
         self.mock_discovery = MagicMock(spec=DesktopDiscoveryService)
         self.mock_wm = MagicMock(spec=DesktopWindowManager)
 
-        self.mock_discovery.inspect_window.side_effect = lambda *a, **k: self.test_app.build_window_tree()
-        self.mock_wm.list_windows.side_effect = lambda *a, **k: [self.test_app.build_window_tree()]
-        self.mock_wm.get_active_window.side_effect = lambda *a, **k: self.test_app.build_window_tree()
+        self.mock_discovery.inspect_window.side_effect = lambda *a, **k: (
+            self.test_app.build_window_tree()
+        )
+        self.mock_wm.list_windows.side_effect = lambda *a, **k: [
+            self.test_app.build_window_tree()
+        ]
+        self.mock_wm.get_active_window.side_effect = lambda *a, **k: (
+            self.test_app.build_window_tree()
+        )
         self.mock_wm.list_running_applications.return_value = [
-            ApplicationInfo(name="text_editor", window_count=1, windows=[self.test_app.build_window_tree()])
+            ApplicationInfo(
+                name="text_editor",
+                window_count=1,
+                windows=[self.test_app.build_window_tree()],
+            )
         ]
 
         self.action_controller = DesktopActionController(
@@ -591,6 +656,7 @@ class TestStage107VoiceAndChatParity(unittest.TestCase):
 
     def test_chat_and_voice_equivalence_for_same_action(self) -> None:
         """Verify equivalent behavior for identical action queries in CLI and Voice."""
+
         def _cb(prompt: str, action_id: str = "") -> HumanInteractiveToken:
             return create_test_token(
                 self.perm_mgr,
@@ -623,6 +689,7 @@ class TestStage107VoiceAndChatParity(unittest.TestCase):
 # =============================================================================
 # Test Class 4: Security Validation & Deep Audit
 # =============================================================================
+
 
 class TestStage107SecurityAudit(unittest.TestCase):
     """Deep security audit: token replay, tampering, concurrency, bypasses, log hygiene."""
@@ -772,34 +839,48 @@ class TestStage107SecurityAudit(unittest.TestCase):
             futures = [executor.submit(_worker, i) for i in range(8)]
             concurrent.futures.wait(futures)
 
-        self.assertEqual(len(results), 1, "Exactly one concurrent thread must succeed in consuming the token")
-        self.assertEqual(len(errors), 7, "All other concurrent attempts must be caught as replay attacks")
+        self.assertEqual(
+            len(results),
+            1,
+            "Exactly one concurrent thread must succeed in consuming the token",
+        )
+        self.assertEqual(
+            len(errors),
+            7,
+            "All other concurrent attempts must be caught as replay attacks",
+        )
 
     def test_credential_leakage_prevention_in_logs(self) -> None:
         """Verify tokens and credential secrets never leak into logger unredacted."""
         with self.assertLogs("openjarvis", level=logging.DEBUG) as captured_logs:
-            token = create_test_token(
-                self.perm_mgr,
-                action_id="secret_log_test",
-                action_type=DesktopActionType.MOUSE_INPUT,
-                target="elem:text_editor:push_button:Save:/0/0",
-            )
             req = DesktopActionRequest(
                 action_type=DesktopActionType.MOUSE_INPUT,
                 target="elem:text_editor:push_button:Save:/0/0",
                 parameters={"sub_type": "click", "x": 120, "y": 90, "button": 1},
-                auth_token=token,
             )
+            act_id = self.auth_gate.register_action(req)
+            token = create_test_token(
+                self.perm_mgr,
+                action_id=act_id,
+                action_type=DesktopActionType.MOUSE_INPUT,
+                target="elem:text_editor:push_button:Save:/0/0",
+            )
+            req.auth_token = token
             self.action_controller.execute_action(req)
 
         # Audit all log messages
         for msg in captured_logs.output:
-            self.assertNotIn(token.signature, msg, "Cryptographic token signature must not appear in logs")
+            self.assertNotIn(
+                token.signature,
+                msg,
+                "Cryptographic token signature must not appear in logs",
+            )
 
 
 # =============================================================================
 # Test Class 5: Live Wayland Host Probe
 # =============================================================================
+
 
 class TestStage107LiveWaylandProbe(unittest.TestCase):
     """Non-mutating live check of Parrot Security GNOME 48.7 Wayland environment."""
@@ -821,9 +902,15 @@ class TestStage107LiveWaylandProbe(unittest.TestCase):
         discovery = DesktopDiscoveryService()
         status = discovery.connection_manager.get_status()
 
-        print(f"\n[STAGE 10.7 LIVE AUDIT] Wayland Display: '{wayland_display}' | Session: '{xdg_session}'")
-        print(f"[STAGE 10.7 LIVE AUDIT] Portal RemoteDesktop Available: {portal_available}")
-        print(f"[STAGE 10.7 LIVE AUDIT] AT-SPI Status: bus_available={status.bus_available}, accessible_apps={status.desktop_application_count}")
+        print(
+            f"\n[STAGE 10.7 LIVE AUDIT] Wayland Display: '{wayland_display}' | Session: '{xdg_session}'"
+        )
+        print(
+            f"[STAGE 10.7 LIVE AUDIT] Portal RemoteDesktop Available: {portal_available}"
+        )
+        print(
+            f"[STAGE 10.7 LIVE AUDIT] AT-SPI Status: bus_available={status.bus_available}, accessible_apps={status.desktop_application_count}"
+        )
 
         # Live probe should not crash
         self.assertIsNotNone(status)

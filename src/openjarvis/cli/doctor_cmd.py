@@ -40,12 +40,20 @@ class _EngineProbe:
 
 
 def _check_python_version() -> CheckResult:
-    """Check that Python version is >= 3.10."""
+    """Check that Python version is >= 3.10 and < 3.14."""
     ver = sys.version_info
     version_str = f"{ver.major}.{ver.minor}.{ver.micro}"
-    if (ver.major, ver.minor) >= (3, 10):
+    if (3, 10) <= (ver.major, ver.minor) < (3, 14):
         return CheckResult("Python version", "ok", version_str)
-    return CheckResult("Python version", "fail", f"{version_str} (requires >= 3.10)")
+    if (ver.major, ver.minor) >= (3, 14):
+        return CheckResult(
+            "Python version",
+            "warn",
+            f"{version_str} (supported range: >= 3.10, < 3.14)",
+        )
+    return CheckResult(
+        "Python version", "fail", f"{version_str} (requires >= 3.10, < 3.14)"
+    )
 
 
 def _check_config_exists() -> CheckResult:

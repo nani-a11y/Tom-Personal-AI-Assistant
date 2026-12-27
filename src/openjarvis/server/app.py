@@ -498,11 +498,12 @@ def create_app(
         logger.debug("Security middleware init skipped: %s", exc)
 
     # API key authentication middleware
-    if api_key:
+    _effective_api_key = api_key or os.environ.get("OPENJARVIS_API_KEY", "").strip()
+    if _effective_api_key:
         try:
             from openjarvis.server.auth_middleware import AuthMiddleware
 
-            app.add_middleware(AuthMiddleware, api_key=api_key)
+            app.add_middleware(AuthMiddleware, api_key=_effective_api_key)
         except Exception as exc:
             logger.debug("Auth middleware init skipped: %s", exc)
 
