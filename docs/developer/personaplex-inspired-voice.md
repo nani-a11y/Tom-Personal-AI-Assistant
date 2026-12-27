@@ -77,3 +77,13 @@ jarvis voice-session languages --json
 # Validate voice/speed/language/endpoint-ms config
 jarvis voice-session check-config --voice bm_george --speed 1.0 --language te
 ```
+
+---
+
+## 7. Wake-Word Investigation & STT Observations
+
+- **Existing implementation (`src/openjarvis/speech/wakeword.py`):**
+  - `LocalHeyTomDetector` uses synthetic sine-wave reference templates (`550 Hz`, `2100 Hz`, `4000 Hz` bursts) in a 1.0s sliding NumPy window. Because real human speech does not match synthetic pure-tone templates across speakers/distances/noise, this heuristic explains earlier missed detections and false activations.
+  - `NeuralHeyTomDetector` is a compact streaming PyTorch CNN over 40-bin log-mel filterbanks (1.0s sliding window, local weights `models/wakeword/hey_tom_v0.1.pt`).
+- **Recommendation:** Keep a dedicated lightweight local wake-word detector instead of PersonaPlex-7B (far lower CPU/RAM footprint). Do **not** add a new mandatory wake-word dependency in Phase 1B; collect physical mic positive/negative recall trials for `NeuralHeyTomDetector` separately.
+- **STT observation (`src/openjarvis/speech/faster_whisper.py`):** `FasterWhisperBackend.transcribe()` writes bytes to a temp file (unlinked in `finally:`) and returns `segments` + `info`. Tuning `vad_filter`/confidence gating should only be applied after measuring against a labeled physical-mic corpus.
