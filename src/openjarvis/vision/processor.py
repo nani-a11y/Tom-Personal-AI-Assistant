@@ -24,7 +24,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Optional, Union
 
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover - optional runtime dependency
+    Image = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +147,11 @@ class ImageProcessor:
         max_pixels: int = MAX_DECODED_PIXELS,
         max_payload_bytes: int = MAX_ENCODED_IMAGE_BYTES,
     ) -> None:
-        if not isinstance(max_payload_bytes, int) or isinstance(max_payload_bytes, bool) or max_payload_bytes <= 0:
+        if (
+            not isinstance(max_payload_bytes, int)
+            or isinstance(max_payload_bytes, bool)
+            or max_payload_bytes <= 0
+        ):
             raise ImageValidationError(
                 f"max_payload_bytes must be a positive integer, got {max_payload_bytes!r}."
             )
@@ -171,7 +178,9 @@ class ImageProcessor:
         if isinstance(image_input, (str, Path)):
             path = Path(image_input)
             if not path.is_file():
-                raise ImageValidationError(f"Image file does not exist or is not a file: {path}")
+                raise ImageValidationError(
+                    f"Image file does not exist or is not a file: {path}"
+                )
             try:
                 stat = path.stat()
                 if stat.st_size == 0:
@@ -183,16 +192,22 @@ class ImageProcessor:
                 with open(path, "rb") as f:
                     data = f.read(self.max_raw_bytes + 1)
             except OSError as exc:
-                raise ImageValidationError(f"Failed to read image file '{path}': {exc}") from exc
+                raise ImageValidationError(
+                    f"Failed to read image file '{path}': {exc}"
+                ) from exc
         elif isinstance(image_input, (bytes, bytearray)):
             data = bytes(image_input)
         elif hasattr(image_input, "read"):
             try:
                 data = image_input.read(self.max_raw_bytes + 1)
             except (ValueError, OSError) as exc:
-                raise ImageValidationError(f"Failed to read from image stream: {exc}") from exc
+                raise ImageValidationError(
+                    f"Failed to read from image stream: {exc}"
+                ) from exc
         else:
-            raise ImageValidationError(f"Unsupported image input type: {type(image_input).__name__}")
+            raise ImageValidationError(
+                f"Unsupported image input type: {type(image_input).__name__}"
+            )
 
         if not data:
             raise ImageValidationError("Image input data is empty.")
@@ -246,6 +261,10 @@ class ImageProcessor:
         # Note: Pillow's DecompressionBombWarning is escalated via simplefilter.
         # Pillow's DecompressionBombError is an Exception, caught directly in except.
         stream = io.BytesIO(raw_bytes)
+        if Image is None:
+            raise ImageProcessingError(
+                "Pillow is required for image processing. Install it with: uv pip install pillow"
+            )
         img: Optional[Image.Image] = None
         processed_img: Optional[Image.Image] = None
 
@@ -254,12 +273,17 @@ class ImageProcessor:
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
                 try:
                     img = Image.open(stream)
-                except (Image.DecompressionBombWarning, Image.DecompressionBombError) as err:
+                except (
+                    Image.DecompressionBombWarning,
+                    Image.DecompressionBombError,
+                ) as err:
                     raise DecompressionBombError(
                         f"Decompression bomb rejected: {err}"
                     ) from err
                 except Exception as exc:
-                    raise ImageValidationError(f"Failed to decode image header: {exc}") from exc
+                    raise ImageValidationError(
+                        f"Failed to decode image header: {exc}"
+                    ) from exc
 
             # 5. Verify Pillow decoded format agrees with magic-byte format
             if not img.format or img.format.upper() != detected_format:
@@ -295,7 +319,9 @@ class ImageProcessor:
 
             # 9. Exception-safe raster decoding and compositing
             # Transparent inputs are composited onto solid white background in RGB mode
-            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+            if img.mode in ("RGBA", "LA") or (
+                img.mode == "P" and "transparency" in img.info
+            ):
                 rgba: Optional[Image.Image] = None
                 alpha: Optional[Image.Image] = None
                 background: Optional[Image.Image] = None
@@ -322,7 +348,9 @@ class ImageProcessor:
             if (target_w, target_h) != (orig_w, orig_h):
                 resized: Optional[Image.Image] = None
                 try:
-                    resized = processed_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                    resized = processed_img.resize(
+                        (target_w, target_h), Image.Resampling.LANCZOS
+                    )
                     processed_img.close()
                     processed_img = resized
                     resized = None  # Transferred ownership

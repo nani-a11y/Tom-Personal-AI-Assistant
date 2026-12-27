@@ -195,7 +195,11 @@ class KnowledgeStore(MemoryBackend):
 
         self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
-        self._setup()
+        try:
+            self._setup()
+        except Exception:
+            self._conn.close()
+            raise
 
     def __enter__(self) -> "KnowledgeStore":
         return self
@@ -298,40 +302,44 @@ class KnowledgeStore(MemoryBackend):
 
         meta_json = json.dumps(combined_meta)
 
-        cur = self._conn.execute(
-            """
-            INSERT OR IGNORE INTO knowledge_chunks
-                (id, doc_id, content, source, source_id, doc_type, title, author,
-                 participants, participants_raw, timestamp, thread_id, channel,
-                 url, metadata, chunk_index, embedding, embedding_model_version,
-                 content_hash, last_synced, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                chunk_id,
-                doc_id,
-                content,
-                source,
-                source_id,
-                doc_type,
-                title,
-                author,
-                participants_json,
-                participants_raw_json,
-                ts_str,
-                thread_id or "",
-                channel or "",
-                url or "",
-                meta_json,
-                chunk_index,
-                embedding,
-                embedding_model_version,
-                content_hash,
-                last_synced_epoch,
-                time.time(),
-            ),
-        )
-        self._conn.commit()
+        try:
+            cur = self._conn.execute(
+                """
+                INSERT OR IGNORE INTO knowledge_chunks
+                    (id, doc_id, content, source, source_id, doc_type, title, author,
+                     participants, participants_raw, timestamp, thread_id, channel,
+                     url, metadata, chunk_index, embedding, embedding_model_version,
+                     content_hash, last_synced, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    chunk_id,
+                    doc_id,
+                    content,
+                    source,
+                    source_id,
+                    doc_type,
+                    title,
+                    author,
+                    participants_json,
+                    participants_raw_json,
+                    ts_str,
+                    thread_id or "",
+                    channel or "",
+                    url or "",
+                    meta_json,
+                    chunk_index,
+                    embedding,
+                    embedding_model_version,
+                    content_hash,
+                    last_synced_epoch,
+                    time.time(),
+                ),
+            )
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
+            raise
 
         # If the natural-key (source, source_id, chunk_index) already existed
         # SQLite skipped the insert. Re-runs of the dogfood script or a
@@ -466,7 +474,12 @@ class KnowledgeStore(MemoryBackend):
 
         results: List[RetrievalResult] = []
         for row in rows:
-            meta = json.loads(row["metadata"]) if row["metadata"] else {}
+            try:
+                meta = json.loads(row["metadata"]) if row["metadata"] else {}
+            except (json.JSONDecodeError, TypeError):
+                meta = {}
+            if not isinstance(meta, dict):
+                meta = {}
             # Ensure chunk_id is always present in metadata (backfill for
             # rows stored before this field was added to combined_meta).
             if "chunk_id" not in meta:
@@ -530,10 +543,14 @@ class KnowledgeStore(MemoryBackend):
 
     def delete(self, doc_id: str) -> bool:
         """Delete all chunks with the given *doc_id*. Returns True if any existed."""
-        cur = self._conn.execute(
-            "DELETE FROM knowledge_chunks WHERE doc_id = ?", (doc_id,)
-        )
-        self._conn.commit()
+        try:
+            cur = self._conn.execute(
+                "DELETE FROM knowledge_chunks WHERE doc_id = ?", (doc_id,)
+            )
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
+            raise
         return cur.rowcount > 0
 
     def delete_by_source(self, source: str) -> int:

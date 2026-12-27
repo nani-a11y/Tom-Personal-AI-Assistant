@@ -27,9 +27,14 @@ _DATA_BOUNDARY_BOOTSTRAP = (
 )
 
 
+_LOCAL_ONLY_COMMANDS = frozenset(
+    {"mcp", "vision", "desktop", "environment", "navigation", "proactive"}
+)
+
+
 def _should_skip_update_check(ctx: click.Context, argv: list[str]) -> bool:
     """Return true for commands whose diagnostics should remain local-only."""
-    if "--research" in argv or ctx.invoked_subcommand == "mcp":
+    if "--research" in argv or ctx.invoked_subcommand in _LOCAL_ONLY_COMMANDS:
         return True
     return ctx.invoked_subcommand == "scan" and "--data-boundaries" in argv
 

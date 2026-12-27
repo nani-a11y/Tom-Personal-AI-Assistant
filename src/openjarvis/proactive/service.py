@@ -206,7 +206,8 @@ class PredictiveAssistanceService:
             else BoundaryGuard(mode="redact", enabled=True, require_scanners=True)
         )
         self._stripper = stripper or CredentialStripper()
-        self._seen_fingerprints: set[str] = set()
+        self._seen_fingerprints: dict[str, None] = {}
+        self._max_seen_fingerprints = 2048
 
     @property
     def config(self) -> ProactiveConfig:
@@ -494,7 +495,10 @@ class PredictiveAssistanceService:
         selected = candidates[: max(1, int(self._config.max_suggestions))]
         if deduplicate:
             for item in selected:
-                self._seen_fingerprints.add(item.suggestion_id)
+                self._seen_fingerprints.pop(item.suggestion_id, None)
+                self._seen_fingerprints[item.suggestion_id] = None
+            while len(self._seen_fingerprints) > self._max_seen_fingerprints:
+                self._seen_fingerprints.pop(next(iter(self._seen_fingerprints)))
         return selected
 
 

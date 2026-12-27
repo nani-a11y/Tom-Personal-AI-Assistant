@@ -62,7 +62,9 @@ def get_running_tom_pid(pid_file: Optional[Path] = None) -> Optional[int]:
         return None
 
     if not process_alive(pid):
-        logger.info("Found stale Tom voice PID file (%s with PID %d); cleaning up.", path, pid)
+        logger.info(
+            "Found stale Tom voice PID file (%s with PID %d); cleaning up.", path, pid
+        )
         try:
             path.unlink(missing_ok=True)
         except OSError:
@@ -168,6 +170,7 @@ def validate_desktop_entry(content: str) -> Tuple[bool, str]:
             capture_output=True,
             text=True,
             check=False,
+            timeout=10,
         )
         if res.returncode == 0:
             return True, "desktop-file-validate: OK"
@@ -196,6 +199,7 @@ def validate_systemd_service(content: str) -> Tuple[bool, str]:
             capture_output=True,
             text=True,
             check=False,
+            timeout=10,
         )
         if res.returncode == 0:
             return True, "systemd-analyze verify: OK"
@@ -283,6 +287,7 @@ def install_systemd_service(
                 ["systemctl", "--user", "daemon-reload"],
                 capture_output=True,
                 check=False,
+                timeout=10,
             )
         except Exception as exc:
             logger.debug("Could not reload systemd user daemon: %s", exc)
@@ -304,11 +309,13 @@ def uninstall_systemd_service(target_dir: Optional[Path] = None) -> bool:
                 ["systemctl", "--user", "stop", SYSTEMD_SERVICE_FILENAME],
                 capture_output=True,
                 check=False,
+                timeout=10,
             )
             subprocess.run(
                 ["systemctl", "--user", "disable", SYSTEMD_SERVICE_FILENAME],
                 capture_output=True,
                 check=False,
+                timeout=10,
             )
         except Exception:
             pass
@@ -324,6 +331,7 @@ def uninstall_systemd_service(target_dir: Optional[Path] = None) -> bool:
                 ["systemctl", "--user", "daemon-reload"],
                 capture_output=True,
                 check=False,
+                timeout=10,
             )
         except Exception:
             pass
@@ -478,6 +486,7 @@ def get_tom_status(
                 capture_output=True,
                 text=True,
                 check=False,
+                timeout=10,
             )
             systemd_active = r_act.stdout.strip() == "active"
             r_en = subprocess.run(
@@ -485,6 +494,7 @@ def get_tom_status(
                 capture_output=True,
                 text=True,
                 check=False,
+                timeout=10,
             )
             systemd_enabled = r_en.stdout.strip() == "enabled"
         except Exception:
@@ -525,7 +535,11 @@ def print_tom_status(project_root: Optional[Path] = None) -> None:
     s_state = "INSTALLED" if status["systemd_service_installed"] else "NOT INSTALLED"
     if status["systemd_service_installed"]:
         s_act = "ACTIVE" if status["systemd_service_active"] else "INACTIVE"
-        s_en = "ENABLED (Autostart)" if status["systemd_service_enabled"] else "DISABLED (Manual)"
+        s_en = (
+            "ENABLED (Autostart)"
+            if status["systemd_service_enabled"]
+            else "DISABLED (Manual)"
+        )
         print(f"systemd Service:   {s_state} [{s_act}, {s_en}]")
     else:
         print(f"systemd Service:   {s_state}")

@@ -39,12 +39,14 @@ CATEGORY_PROJECT = "project"
 CATEGORY_EPISODIC = "episodic"
 CATEGORY_ACTIVE_CONTEXT = "active_context"
 
-VALID_CATEGORIES = frozenset({
-    CATEGORY_USER_PROFILE,
-    CATEGORY_PROJECT,
-    CATEGORY_EPISODIC,
-    CATEGORY_ACTIVE_CONTEXT,
-})
+VALID_CATEGORIES = frozenset(
+    {
+        CATEGORY_USER_PROFILE,
+        CATEGORY_PROJECT,
+        CATEGORY_EPISODIC,
+        CATEGORY_ACTIVE_CONTEXT,
+    }
+)
 
 # Valid memory categories
 CATEGORY_USER_PROFILE = "user_profile"
@@ -55,12 +57,14 @@ CATEGORY_ACTIVE_CONTEXT = "active_context"
 # Memory provenance markers
 PROVENANCE_VISUAL = "visual_inspection"
 
-VALID_CATEGORIES = frozenset({
-    CATEGORY_USER_PROFILE,
-    CATEGORY_PROJECT,
-    CATEGORY_EPISODIC,
-    CATEGORY_ACTIVE_CONTEXT,
-})
+VALID_CATEGORIES = frozenset(
+    {
+        CATEGORY_USER_PROFILE,
+        CATEGORY_PROJECT,
+        CATEGORY_EPISODIC,
+        CATEGORY_ACTIVE_CONTEXT,
+    }
+)
 
 # Sensitive patterns that MUST NOT be stored in memory
 _SENSITIVE_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
@@ -72,8 +76,20 @@ _SENSITIVE_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("stripe_key", re.compile(r"(?:sk|pk)_(?:test|live)_[a-zA-Z0-9]{20,}")),
     ("bearer_token", re.compile(r"Bearer\s+[a-zA-Z0-9_\-.]{20,}", re.IGNORECASE)),
     ("private_key", re.compile(r"-----BEGIN (?:RSA )?PRIVATE KEY-----")),
-    ("password_assignment", re.compile(r"""(?:password|passwd|pwd|secret)\s*[:=]\s*['"]?([^\s'"]{4,})['"]?""", re.IGNORECASE)),
-    ("database_url", re.compile(r"(?:postgres|postgresql|mysql|mongodb|redis)://[^:]+:[^@]+@[^\s]{4,}", re.IGNORECASE)),
+    (
+        "password_assignment",
+        re.compile(
+            r"""(?:password|passwd|pwd|secret)\s*[:=]\s*['"]?([^\s'"]{4,})['"]?""",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "database_url",
+        re.compile(
+            r"(?:postgres|postgresql|mysql|mongodb|redis)://[^:]+:[^@]+@[^\s]{4,}",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
 # Patterns for data URIs, raw Base64 blocks (standard and URL-safe), and full image paths (including spaces)
@@ -81,7 +97,9 @@ _DATA_URI_PATTERN = re.compile(
     r"data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s\-_]{20,}",
     re.IGNORECASE,
 )
-_BASE64_LONG_CHUNK = re.compile(r"(?<![A-Za-z0-9+/\-_])[A-Za-z0-9+/\-_]{64,}={0,2}(?![A-Za-z0-9+/\-_])")
+_BASE64_LONG_CHUNK = re.compile(
+    r"(?<![A-Za-z0-9+/\-_])[A-Za-z0-9+/\-_]{64,}={0,2}(?![A-Za-z0-9+/\-_])"
+)
 _ABSOLUTE_IMAGE_PATH = re.compile(
     r"/(?:[a-zA-Z0-9_.\-]+(?: [a-zA-Z0-9_.\-]+)*/)+[a-zA-Z0-9_.\-]+(?: [a-zA-Z0-9_.\-]+)*\.(?:png|jpe?g|webp|gif)\b",
     re.IGNORECASE,
@@ -96,11 +114,13 @@ def redact_sensitive_payloads(text: str) -> str:
     cleaned = _DATA_URI_PATTERN.sub("[IMAGE_DATA_URI_REDACTED]", text)
     # Redact raw Base64 blocks
     cleaned = _BASE64_LONG_CHUNK.sub("[BASE64_PAYLOAD_REDACTED]", cleaned)
+
     # Normalize absolute image paths to safe basename references
     def _path_repl(match: re.Match[str]) -> str:
         p = match.group(0)
         name = Path(p).name
         return f"[image_file: {name}]"
+
     cleaned = _ABSOLUTE_IMAGE_PATH.sub(_path_repl, cleaned)
     return cleaned
 
@@ -125,8 +145,12 @@ class MemoryItem:
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
-        d["created_at_iso"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.created_at))
-        d["updated_at_iso"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.updated_at))
+        d["created_at_iso"] = time.strftime(
+            "%Y-%m-%d %H:%M:%S", time.localtime(self.created_at)
+        )
+        d["updated_at_iso"] = time.strftime(
+            "%Y-%m-%d %H:%M:%S", time.localtime(self.updated_at)
+        )
         return d
 
 
@@ -155,7 +179,23 @@ def sanitize_fts5_query(query: str) -> str:
     if not tokens:
         return ""
     # Filter common short stopwords to boost signal-to-noise ratio
-    stopwords = {"the", "a", "an", "is", "was", "did", "we", "my", "me", "what", "how", "of", "in", "to", "for"}
+    stopwords = {
+        "the",
+        "a",
+        "an",
+        "is",
+        "was",
+        "did",
+        "we",
+        "my",
+        "me",
+        "what",
+        "how",
+        "of",
+        "in",
+        "to",
+        "for",
+    }
     significant = [t for t in tokens if t.lower() not in stopwords]
     chosen = significant if significant else tokens
     # Wrap in quotes to avoid syntax errors with special substrings
@@ -259,7 +299,9 @@ class TomMemory:
             raise ValueError("Memory content cannot be empty.")
 
         if category not in VALID_CATEGORIES:
-            raise ValueError(f"Invalid category {category!r}. Must be one of {sorted(VALID_CATEGORIES)}.")
+            raise ValueError(
+                f"Invalid category {category!r}. Must be one of {sorted(VALID_CATEGORIES)}."
+            )
 
         # Redact any embedded Base64 chunks, data URIs, or full filesystem image paths before persistence
         content = redact_sensitive_payloads(content)
@@ -345,11 +387,15 @@ class TomMemory:
 
         sensitive_match = check_sensitive_content(content)
         if sensitive_match:
-            raise SensitiveMemoryError(f"Update blocked: detected sensitive pattern ({sensitive_match}).")
+            raise SensitiveMemoryError(
+                f"Update blocked: detected sensitive pattern ({sensitive_match})."
+            )
 
         now = time.time()
         with self._lock, self._get_connection() as conn:
-            existing = conn.execute("SELECT metadata, key FROM memories WHERE id = ?", (memory_id,)).fetchone()
+            existing = conn.execute(
+                "SELECT metadata, key FROM memories WHERE id = ?", (memory_id,)
+            ).fetchone()
             if not existing:
                 return False
 
@@ -374,13 +420,17 @@ class TomMemory:
     def clear_all_memories(self, confirm: bool = False) -> int:
         """Clear all stored memories and synchronize FTS5 index. Requires confirm=True."""
         if not confirm:
-            raise ValueError("Explicit confirmation (confirm=True) is required to clear all memories.")
+            raise ValueError(
+                "Explicit confirmation (confirm=True) is required to clear all memories."
+            )
 
         with self._lock, self._get_connection() as conn:
             count = conn.execute("SELECT count(*) as c FROM memories").fetchone()["c"]
             conn.execute("DELETE FROM memories;")
             try:
-                conn.execute("INSERT INTO memories_fts(memories_fts) VALUES('rebuild');")
+                conn.execute(
+                    "INSERT INTO memories_fts(memories_fts) VALUES('rebuild');"
+                )
             except Exception as fts_err:
                 logger.debug("FTS5 rebuild on clear: %s", fts_err)
             logger.info("Cleared %d memories from Tom memory database", count)
@@ -501,7 +551,9 @@ class TomMemory:
         # Preference queries prioritize explicit user facts over old chat transcripts.
         if _is_pref_query and results:
             priority_cats = {CATEGORY_USER_PROFILE, CATEGORY_ACTIVE_CONTEXT}
-            results.sort(key=lambda itm: (0 if itm.category in priority_cats else 1, itm.score))
+            results.sort(
+                key=lambda itm: (0 if itm.category in priority_cats else 1, itm.score)
+            )
             explicit_facts = [itm for itm in results if itm.category in priority_cats]
             if explicit_facts:
                 results = explicit_facts
@@ -536,7 +588,9 @@ class TomMemory:
         rows = conn.execute(sql, tuple(params)).fetchall()
         return [self._row_to_item(r) for r in rows]
 
-    def format_for_prompt(self, memories: Sequence[MemoryItem], max_tokens: int = 512) -> str:
+    def format_for_prompt(
+        self, memories: Sequence[MemoryItem], max_tokens: int = 512
+    ) -> str:
         """Format retrieved memories into a clean, concise prompt block with visual provenance isolation."""
         if not memories:
             return ""
@@ -639,15 +693,17 @@ class TomMemory:
 
         content = " ".join(parts)
         meta = metadata or {}
-        meta.update({
-            "project_name": name,
-            "objective": objective,
-            "tech_stack": tech_stack,
-            "progress": progress,
-            "decisions": decisions,
-            "blockers": blockers,
-            "next_steps": next_steps,
-        })
+        meta.update(
+            {
+                "project_name": name,
+                "objective": objective,
+                "tech_stack": tech_stack,
+                "progress": progress,
+                "decisions": decisions,
+                "blockers": blockers,
+                "next_steps": next_steps,
+            }
+        )
         return self.add_memory(
             content=content,
             category=CATEGORY_PROJECT,
@@ -724,7 +780,13 @@ def get_tom_memory(db_path: Optional[str | Path] = None) -> TomMemory:
     global _GLOBAL_MEMORY
     with _GLOBAL_LOCK:
         if _GLOBAL_MEMORY is None or db_path is not None:
+            previous = _GLOBAL_MEMORY
             _GLOBAL_MEMORY = TomMemory(db_path)
+            if previous is not None:
+                try:
+                    previous.close()
+                except Exception:
+                    pass
         return _GLOBAL_MEMORY
 
 

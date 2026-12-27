@@ -55,23 +55,32 @@ def is_local_or_private_host(hostname: str) -> bool:
     - hostnames ending in .local, .lan, .home, .internal, .homeassistant
     - private IP addresses (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16)
     - loopback addresses (127.0.0.0/8, ::1)
-    - link-local addresses (169.254.0.0/16, fe80::/10)
+
+    Explicitly rejects link-local addresses (169.254.0.0/16, fe80::/10) to
+    prevent SSRF against cloud metadata services.
     """
     if not hostname:
         return False
     h = hostname.lower().strip("[]").strip()
     if h in ("localhost", "homeassistant", "hass"):
         return True
-    if any(h.endswith(suffix) for suffix in (".local", ".lan", ".home", ".internal", ".homeassistant")):
+    if any(
+        h.endswith(suffix)
+        for suffix in (".local", ".lan", ".home", ".internal", ".homeassistant")
+    ):
         return True
     try:
         ip = ipaddress.ip_address(h)
-        return ip.is_private or ip.is_loopback or ip.is_link_local
+        if ip.is_link_local:
+            return False
+        return ip.is_private or ip.is_loopback
     except ValueError:
         return False
 
 
-def validate_home_assistant_endpoint(url: str, allow_remote_endpoints: bool = False) -> str:
+def validate_home_assistant_endpoint(
+    url: str, allow_remote_endpoints: bool = False
+) -> str:
     """Validate and normalize a Home Assistant endpoint URL.
 
     Args:
@@ -91,7 +100,9 @@ def validate_home_assistant_endpoint(url: str, allow_remote_endpoints: bool = Fa
     try:
         parsed = urllib.parse.urlparse(cleaned)
     except Exception as exc:
-        raise ProviderConfigurationError(f"Malformed Home Assistant URL: {exc}") from exc
+        raise ProviderConfigurationError(
+            f"Malformed Home Assistant URL: {exc}"
+        ) from exc
 
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https"):
@@ -100,7 +111,9 @@ def validate_home_assistant_endpoint(url: str, allow_remote_endpoints: bool = Fa
         )
 
     if not parsed.hostname:
-        raise ProviderConfigurationError("Invalid Home Assistant URL: missing hostname.")
+        raise ProviderConfigurationError(
+            "Invalid Home Assistant URL: missing hostname."
+        )
 
     if not allow_remote_endpoints:
         if not is_local_or_private_host(parsed.hostname):
@@ -150,7 +163,9 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
 
         resolved_token = token
         if not resolved_token:
-            resolved_token = os.environ.get("HASS_TOKEN") or os.environ.get("HOMEASSISTANT_TOKEN")
+            resolved_token = os.environ.get("HASS_TOKEN") or os.environ.get(
+                "HOMEASSISTANT_TOKEN"
+            )
 
         if not resolved_token or not resolved_token.strip():
             raise ProviderConfigurationError(
@@ -247,9 +262,13 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
         if self._custom_transport is not None:
             try:
                 try:
-                    status_code, body_bytes = self._custom_transport(method, full_url, headers, payload_bytes)
+                    status_code, body_bytes = self._custom_transport(
+                        method, full_url, headers, payload_bytes
+                    )
                 except TypeError:
-                    status_code, body_bytes = self._custom_transport(method, full_url, headers)
+                    status_code, body_bytes = self._custom_transport(
+                        method, full_url, headers
+                    )
             except Exception as tr_exc:
                 safe_err = self._redact_token(str(tr_exc))
                 if "timeout" in safe_err.lower():
@@ -258,15 +277,25 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
                             f"State-changing request to Home Assistant timed out: {safe_err}; "
                             "not retrying to avoid duplicate execution."
                         ) from tr_exc
-                    raise ProviderTimeoutError(f"Home Assistant request timed out: {safe_err}") from tr_exc
-                raise ProviderUnavailableError(f"Home Assistant transport error: {safe_err}") from tr_exc
+                    raise ProviderTimeoutError(
+                        f"Home Assistant request timed out: {safe_err}"
+                    ) from tr_exc
+                raise ProviderUnavailableError(
+                    f"Home Assistant transport error: {safe_err}"
+                ) from tr_exc
 
             if status_code in (401, 403):
-                raise ProviderUnavailableError("Authentication failed: invalid or unauthorized Home Assistant token.")
+                raise ProviderUnavailableError(
+                    "Authentication failed: invalid or unauthorized Home Assistant token."
+                )
             if status_code == 404:
-                raise DeviceNotFoundError(f"Requested entity or service was not found: {endpoint}")
+                raise DeviceNotFoundError(
+                    f"Requested entity or service was not found: {endpoint}"
+                )
             if not (200 <= status_code < 300):
-                raise ProviderError(f"Home Assistant returned HTTP status {status_code}.")
+                raise ProviderError(
+                    f"Home Assistant returned HTTP status {status_code}."
+                )
 
             if len(body_bytes) > self._max_response_bytes:
                 raise ProviderError(
@@ -279,20 +308,32 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
             try:
                 return json.loads(body_bytes.decode("utf-8"))
             except Exception as j_exc:
-                raise InvalidDeviceDataError(f"Home Assistant returned invalid JSON: {j_exc}") from j_exc
+                raise InvalidDeviceDataError(
+                    f"Home Assistant returned invalid JSON: {j_exc}"
+                ) from j_exc
 
         # 2. Standard urllib.request network execution
         ssl_ctx: Optional[ssl.SSLContext] = None
         if self._base_url.startswith("https"):
             ssl_ctx = ssl.create_default_context()
             if not self._verify_tls:
-                logger.warning("TLS verification disabled for Home Assistant connection.")
+                logger.warning(
+                    "TLS verification disabled for Home Assistant connection."
+                )
                 ssl_ctx.check_hostname = False
                 ssl_ctx.verify_mode = ssl.CERT_NONE
 
-        req = urllib.request.Request(full_url, data=payload_bytes, headers=headers, method=method)
+        req = urllib.request.Request(
+            full_url, data=payload_bytes, headers=headers, method=method
+        )
+        # Always bypass ambient HTTP(S)_PROXY env vars so bearer tokens cannot
+        # be intercepted by an external proxy.
+        handlers: list[urllib.request.BaseHandler] = [urllib.request.ProxyHandler({})]
+        if ssl_ctx is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=ssl_ctx))
+        opener = urllib.request.build_opener(*handlers)
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout, context=ssl_ctx) as resp:
+            with opener.open(req, timeout=self._timeout) as resp:
                 status_code = resp.status
                 raw_bytes = resp.read(self._max_response_bytes + 1)
                 if len(raw_bytes) > self._max_response_bytes:
@@ -305,10 +346,16 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
 
         except urllib.error.HTTPError as he:
             if he.code in (401, 403):
-                raise ProviderUnavailableError("Authentication failed: invalid or unauthorized Home Assistant token.")
+                raise ProviderUnavailableError(
+                    "Authentication failed: invalid or unauthorized Home Assistant token."
+                )
             if he.code == 404:
-                raise DeviceNotFoundError(f"Requested entity or service was not found: {endpoint}")
-            raise ProviderError(f"Home Assistant request failed with HTTP status {he.code}.")
+                raise DeviceNotFoundError(
+                    f"Requested entity or service was not found: {endpoint}"
+                )
+            raise ProviderError(
+                f"Home Assistant request failed with HTTP status {he.code}."
+            )
 
         except urllib.error.URLError as ue:
             safe_msg = self._redact_token(str(ue.reason))
@@ -318,8 +365,12 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
                         f"State-changing request to Home Assistant timed out after {self._timeout}s: {safe_msg}; "
                         "not retrying to avoid duplicate execution."
                     )
-                raise ProviderTimeoutError(f"Connection to Home Assistant timed out after {self._timeout}s: {safe_msg}")
-            raise ProviderUnavailableError(f"Failed to connect to Home Assistant at {self._base_url}: {safe_msg}")
+                raise ProviderTimeoutError(
+                    f"Connection to Home Assistant timed out after {self._timeout}s: {safe_msg}"
+                )
+            raise ProviderUnavailableError(
+                f"Failed to connect to Home Assistant at {self._base_url}: {safe_msg}"
+            )
 
         except TimeoutError as te:
             if method.upper() == "POST":
@@ -327,14 +378,20 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
                     f"State-changing request to Home Assistant timed out after {self._timeout}s; "
                     "not retrying to avoid duplicate execution."
                 ) from te
-            raise ProviderTimeoutError(f"Connection to Home Assistant timed out after {self._timeout}s.") from te
+            raise ProviderTimeoutError(
+                f"Connection to Home Assistant timed out after {self._timeout}s."
+            ) from te
 
         except json.JSONDecodeError as jde:
-            raise InvalidDeviceDataError(f"Home Assistant returned invalid JSON data: {jde}")
+            raise InvalidDeviceDataError(
+                f"Home Assistant returned invalid JSON data: {jde}"
+            )
 
         except Exception as exc:
             safe_exc = self._redact_token(str(exc))
-            raise ProviderError(f"Home Assistant communication error: {safe_exc}") from exc
+            raise ProviderError(
+                f"Home Assistant communication error: {safe_exc}"
+            ) from exc
 
     # ---------------------------------------------------------------------------
     # Health Check and Metadata
@@ -350,7 +407,9 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
             self._is_available = False
             return False
         except Exception as exc:
-            logger.debug("Home Assistant health check failed: %s", self._redact_token(str(exc)))
+            logger.debug(
+                "Home Assistant health check failed: %s", self._redact_token(str(exc))
+            )
             self._is_available = False
             return False
 
@@ -369,7 +428,10 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
         """Strip sensitive credentials and token fragments from entity attributes."""
         cleaned: Dict[str, Any] = {}
         for k, v in attrs.items():
-            if any(secret_word in k.lower() for secret_word in ("token", "secret", "password", "key", "auth")):
+            if any(
+                secret_word in k.lower()
+                for secret_word in ("token", "secret", "password", "key", "auth")
+            ):
                 continue
             if isinstance(v, str):
                 cleaned[k] = self._credential_stripper.strip(v)
@@ -410,7 +472,11 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
         # 2. Domain-specific mapping
         if domain == "light":
             category = DeviceCategory.LIGHT
-            is_on = (state_low == "on") if availability == DeviceAvailability.ONLINE else False
+            is_on = (
+                (state_low == "on")
+                if availability == DeviceAvailability.ONLINE
+                else False
+            )
             raw_b = attributes.get("brightness")
             brightness_pct: Optional[int] = None
             if is_on and raw_b is not None:
@@ -435,7 +501,11 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
             dev_class = str(attributes.get("device_class", "")).lower()
             unit = str(attributes.get("unit_of_measurement", "")).strip()
 
-            if dev_class == "temperature" or unit in ("°C", "°F", "C", "F", "K") or "temp" in entity_id.lower():
+            if (
+                dev_class == "temperature"
+                or unit in ("°C", "°F", "C", "F", "K")
+                or "temp" in entity_id.lower()
+            ):
                 category = DeviceCategory.TEMPERATURE_SENSOR
                 temp_c: Optional[float] = None
                 if availability == DeviceAvailability.ONLINE:
@@ -452,13 +522,18 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
                     except (ValueError, TypeError):
                         temp_c = None
 
-                capabilities = [DeviceCapability.READ_STATUS, DeviceCapability.READ_SENSOR]
+                capabilities = [
+                    DeviceCapability.READ_STATUS,
+                    DeviceCapability.READ_SENSOR,
+                ]
                 dev_state = DeviceState(
                     current_temperature=temp_c,
                     attributes=self._clean_attributes(attributes),
                 )
 
-            elif dev_class == "humidity" or (unit == "%" and "humid" in entity_id.lower()):
+            elif dev_class == "humidity" or (
+                unit == "%" and "humid" in entity_id.lower()
+            ):
                 category = DeviceCategory.HUMIDITY_SENSOR
                 hum_val: Optional[float] = None
                 if availability == DeviceAvailability.ONLINE:
@@ -469,7 +544,10 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
                     except (ValueError, TypeError):
                         hum_val = None
 
-                capabilities = [DeviceCapability.READ_STATUS, DeviceCapability.READ_SENSOR]
+                capabilities = [
+                    DeviceCapability.READ_STATUS,
+                    DeviceCapability.READ_SENSOR,
+                ]
                 dev_state = DeviceState(
                     humidity=hum_val,
                     attributes=self._clean_attributes(attributes),
@@ -481,23 +559,39 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
         elif domain == "binary_sensor":
             dev_class = str(attributes.get("device_class", "")).lower()
 
-            if dev_class in ("motion", "occupancy", "presence") or "motion" in entity_id.lower():
+            if (
+                dev_class in ("motion", "occupancy", "presence")
+                or "motion" in entity_id.lower()
+            ):
                 category = DeviceCategory.MOTION_SENSOR
-                motion = (state_low == "on") if availability == DeviceAvailability.ONLINE else False
-                capabilities = [DeviceCapability.READ_STATUS, DeviceCapability.READ_SENSOR]
+                motion = (
+                    (state_low == "on")
+                    if availability == DeviceAvailability.ONLINE
+                    else False
+                )
+                capabilities = [
+                    DeviceCapability.READ_STATUS,
+                    DeviceCapability.READ_SENSOR,
+                ]
                 dev_state = DeviceState(
                     motion_detected=motion,
                     attributes=self._clean_attributes(attributes),
                 )
 
-            elif (
-                dev_class in ("door", "window", "opening", "garage_door")
-                or any(k in entity_id.lower() for k in ("door", "window", "contact"))
+            elif dev_class in ("door", "window", "opening", "garage_door") or any(
+                k in entity_id.lower() for k in ("door", "window", "contact")
             ):
                 category = DeviceCategory.CONTACT_SENSOR
                 # In Home Assistant binary_sensor: 'on' means open, 'off' means closed
-                contact_open = (state_low == "on") if availability == DeviceAvailability.ONLINE else False
-                capabilities = [DeviceCapability.READ_STATUS, DeviceCapability.READ_SENSOR]
+                contact_open = (
+                    (state_low == "on")
+                    if availability == DeviceAvailability.ONLINE
+                    else False
+                )
+                capabilities = [
+                    DeviceCapability.READ_STATUS,
+                    DeviceCapability.READ_SENSOR,
+                ]
                 dev_state = DeviceState(
                     contact_open=contact_open,
                     attributes=self._clean_attributes(attributes),
@@ -516,7 +610,9 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
             if not self._area_cache:
                 self._sync_areas()
             area_id_clean = str(area_id).strip()
-            area_name = self._area_cache.get(area_id_clean, area_id_clean.replace("_", " ").title())
+            area_name = self._area_cache.get(
+                area_id_clean, area_id_clean.replace("_", " ").title()
+            )
             room = RoomInfo(room_id=area_id_clean, name=area_name)
 
         # 4. Friendly name
@@ -548,7 +644,9 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
 
         states = self._request("/api/states")
         if not isinstance(states, list):
-            raise InvalidDeviceDataError("Home Assistant /api/states returned invalid non-list payload.")
+            raise InvalidDeviceDataError(
+                "Home Assistant /api/states returned invalid non-list payload."
+            )
 
         discovered: List[Device] = []
         for state_obj in states:
@@ -557,7 +655,11 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
                 discovered.append(dev)
 
         self._is_available = True
-        logger.info("Home Assistant discovered %d supported devices at %s", len(discovered), self._base_url)
+        logger.info(
+            "Home Assistant discovered %d supported devices at %s",
+            len(discovered),
+            self._base_url,
+        )
         return discovered
 
     def get_device_status(self, device_id: str) -> Device:
@@ -585,8 +687,13 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
 
         st_clean = sensor_type.lower().strip()
         if st_clean == "temperature":
-            if dev.category != DeviceCategory.TEMPERATURE_SENSOR or dev.state.current_temperature is None:
-                raise InvalidDeviceDataError(f"Device '{device_id}' does not have a valid temperature reading.")
+            if (
+                dev.category != DeviceCategory.TEMPERATURE_SENSOR
+                or dev.state.current_temperature is None
+            ):
+                raise InvalidDeviceDataError(
+                    f"Device '{device_id}' does not have a valid temperature reading."
+                )
             return SensorReading(
                 sensor_type="temperature",
                 value=dev.state.current_temperature,
@@ -594,8 +701,13 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
             )
 
         elif st_clean == "humidity":
-            if dev.category != DeviceCategory.HUMIDITY_SENSOR or dev.state.humidity is None:
-                raise InvalidDeviceDataError(f"Device '{device_id}' does not have a valid humidity reading.")
+            if (
+                dev.category != DeviceCategory.HUMIDITY_SENSOR
+                or dev.state.humidity is None
+            ):
+                raise InvalidDeviceDataError(
+                    f"Device '{device_id}' does not have a valid humidity reading."
+                )
             return SensorReading(
                 sensor_type="humidity",
                 value=dev.state.humidity,
@@ -604,7 +716,9 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
 
         elif st_clean == "motion":
             if dev.category != DeviceCategory.MOTION_SENSOR:
-                raise InvalidDeviceDataError(f"Device '{device_id}' is not a motion sensor.")
+                raise InvalidDeviceDataError(
+                    f"Device '{device_id}' is not a motion sensor."
+                )
             return SensorReading(
                 sensor_type="motion",
                 value=bool(dev.state.motion_detected),
@@ -613,7 +727,9 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
 
         elif st_clean == "contact":
             if dev.category != DeviceCategory.CONTACT_SENSOR:
-                raise InvalidDeviceDataError(f"Device '{device_id}' is not a contact sensor.")
+                raise InvalidDeviceDataError(
+                    f"Device '{device_id}' is not a contact sensor."
+                )
             return SensorReading(
                 sensor_type="contact",
                 value=bool(dev.state.contact_open),
@@ -621,7 +737,9 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
             )
 
         else:
-            raise InvalidDeviceDataError(f"Unsupported sensor type '{sensor_type}' for device '{device_id}'.")
+            raise InvalidDeviceDataError(
+                f"Unsupported sensor type '{sensor_type}' for device '{device_id}'."
+            )
 
     # ---------------------------------------------------------------------------
     # State-Changing Operations (Authorized Light Control - Stage 11.4)
@@ -681,21 +799,33 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
             endpoint = "/api/services/light/turn_on"
             if "brightness" in parameters:
                 raw_b = parameters["brightness"]
-                if not isinstance(raw_b, int) or isinstance(raw_b, bool) or not (0 <= raw_b <= 100):
+                if (
+                    not isinstance(raw_b, int)
+                    or isinstance(raw_b, bool)
+                    or not (0 <= raw_b <= 100)
+                ):
                     raise InvalidDeviceDataError(
                         f"Brightness percentage must be an integer between 0 and 100, got: {raw_b}."
                     )
                 # Convert 0-100% to Home Assistant 0-255 scale
-                payload["brightness"] = max(0, min(255, round(float(raw_b) / 100.0 * 255)))
+                payload["brightness"] = max(
+                    0, min(255, round(float(raw_b) / 100.0 * 255))
+                )
 
         elif act_clean == "turn_off":
             endpoint = "/api/services/light/turn_off"
 
         elif act_clean == "set_brightness":
             if "brightness" not in parameters:
-                raise InvalidDeviceDataError("Action 'set_brightness' requires a 'brightness' parameter.")
+                raise InvalidDeviceDataError(
+                    "Action 'set_brightness' requires a 'brightness' parameter."
+                )
             raw_b = parameters["brightness"]
-            if not isinstance(raw_b, int) or isinstance(raw_b, bool) or not (0 <= raw_b <= 100):
+            if (
+                not isinstance(raw_b, int)
+                or isinstance(raw_b, bool)
+                or not (0 <= raw_b <= 100)
+            ):
                 raise InvalidDeviceDataError(
                     f"Brightness percentage must be an integer between 0 and 100, got: {raw_b}."
                 )
@@ -705,7 +835,9 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
                 endpoint = "/api/services/light/turn_off"
             else:
                 endpoint = "/api/services/light/turn_on"
-                payload["brightness"] = max(1, min(255, round(float(raw_b) / 100.0 * 255)))
+                payload["brightness"] = max(
+                    1, min(255, round(float(raw_b) / 100.0 * 255))
+                )
 
         # 6. Dispatch service call (POST) without retries on timeout
         try:
@@ -715,7 +847,9 @@ class HomeAssistantProvider(BaseEnvironmentProvider):
             raise
         except Exception as exc:
             safe_exc = self._redact_token(str(exc))
-            raise ProviderError(f"Home Assistant service call failed: {safe_exc}") from exc
+            raise ProviderError(
+                f"Home Assistant service call failed: {safe_exc}"
+            ) from exc
 
         # 7. Retrieve fresh device status post-execution
         fresh_dev = self.get_device_status(device_id)

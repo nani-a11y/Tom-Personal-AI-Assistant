@@ -97,7 +97,11 @@ class DesktopAuthorizationGate:
             ttl_seconds=self._ttl_seconds,
         )
         self._approval_store = approval_store or self._permission_manager.approval_store
-        self._sensitive_apps = set(sensitive_apps) if sensitive_apps is not None else set(DEFAULT_SENSITIVE_DESKTOP_APPS)
+        self._sensitive_apps = (
+            set(sensitive_apps)
+            if sensitive_apps is not None
+            else set(DEFAULT_SENSITIVE_DESKTOP_APPS)
+        )
         self._consumed_token_ids: Set[str] = set()
         self._stripper = CredentialStripper()
 
@@ -140,10 +144,16 @@ class DesktopAuthorizationGate:
         Returns:
             Formatted fingerprint string: "{action_type}:{sha256_prefix}".
         """
-        act_type_str = action_type.value if isinstance(action_type, DesktopActionType) else str(action_type)
+        act_type_str = (
+            action_type.value
+            if isinstance(action_type, DesktopActionType)
+            else str(action_type)
+        )
         target_clean = str(target).strip()
         params = parameters if parameters is not None else {}
-        canonical_payload = json.dumps(params, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        canonical_payload = json.dumps(
+            params, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+        )
         raw = f"{act_type_str}:{target_clean}:{canonical_payload}".encode("utf-8")
         digest = hashlib.sha256(raw).hexdigest()
         return f"{act_type_str}:{digest[:32]}"
@@ -169,12 +179,17 @@ class DesktopAuthorizationGate:
         if request.action_type == DesktopActionType.APP_LAUNCH:
             target_norm = request.target.strip().lower()
             target_name = Path(target_norm).name.lower()
-            if target_norm in self._sensitive_apps or target_name in self._sensitive_apps:
+            if (
+                target_norm in self._sensitive_apps
+                or target_name in self._sensitive_apps
+            ):
                 return True
 
         return False
 
-    def _check_boolean_rejection(self, request: DesktopActionRequest, **kwargs: Any) -> None:
+    def _check_boolean_rejection(
+        self, request: DesktopActionRequest, **kwargs: Any
+    ) -> None:
         """Verify that caller has not supplied a boolean flag to bypass or substitute for a token.
 
         Raises:
@@ -188,7 +203,14 @@ class DesktopAuthorizationGate:
             )
 
         # Check kwargs
-        forbidden_keys = ("confirm", "explicit_confirm", "force", "confirmed", "bypass", "auth_token")
+        forbidden_keys = (
+            "confirm",
+            "explicit_confirm",
+            "force",
+            "confirmed",
+            "bypass",
+            "auth_token",
+        )
         for key in forbidden_keys:
             if key in kwargs and isinstance(kwargs[key], bool):
                 raise BooleanConfirmationRejectedError(
@@ -222,13 +244,23 @@ class DesktopAuthorizationGate:
             Unique action ID in ApprovalStore.
         """
         with self._lock:
-            act_type_str = request.action_type.value if isinstance(request.action_type, DesktopActionType) else str(request.action_type)
+            act_type_str = (
+                request.action_type.value
+                if isinstance(request.action_type, DesktopActionType)
+                else str(request.action_type)
+            )
             target_clean = request.target.strip()
-            fp = self.compute_parameter_fingerprint(request.action_type, target_clean, request.parameters)
+            fp = self.compute_parameter_fingerprint(
+                request.action_type, target_clean, request.parameters
+            )
             effective_ttl = max(1, int(ttl_seconds or self._ttl_seconds))
             ttl_hours = effective_ttl / 3600.0
 
-            description = request.description or f"Desktop action '{act_type_str}' on target '{target_clean}'"
+            description = (
+                request.description
+                or f"Desktop action '{act_type_str}' on target '{target_clean}'"
+            )
+            safe_desc = self._stripper.strip(description)
             payload = {
                 "target": target_clean,
                 "parameters": self._redact_parameters_for_store(request.parameters),
@@ -239,7 +271,7 @@ class DesktopAuthorizationGate:
 
             pending = self._approval_store.queue_action(
                 action_type=act_type_str,
-                description=description,
+                description=safe_desc,
                 payload=payload,
                 permission_key=fp,
                 tier=TIER_HIGH,
@@ -247,8 +279,12 @@ class DesktopAuthorizationGate:
             )
 
             request.action_id = pending.id
-            safe_desc = self._stripper.strip(description)
-            logger.info("Registered pending desktop action %s: %s (fp=%s)", pending.id, safe_desc, fp)
+            logger.info(
+                "Registered pending desktop action %s: %s (fp=%s)",
+                pending.id,
+                safe_desc,
+                fp,
+            )
             return pending.id
 
     def authorize(
@@ -278,7 +314,9 @@ class DesktopAuthorizationGate:
         self._check_boolean_rejection(request, **kwargs)
 
         now_iso = datetime.now(timezone.utc).isoformat()
-        req_fp = self.compute_parameter_fingerprint(request.action_type, request.target, request.parameters)
+        req_fp = self.compute_parameter_fingerprint(
+            request.action_type, request.target, request.parameters
+        )
 
         # 2. Check if authorization is required
         requires_auth = self.is_authorization_required(request)
@@ -318,7 +356,10 @@ class DesktopAuthorizationGate:
             token: HumanInteractiveToken = request.auth_token
 
             # Replay check (Gate cache and PermissionManager consumed set)
-            if token.token_id in self._consumed_token_ids or token.token_id in self._permission_manager._consumed_tokens:
+            if (
+                token.token_id in self._consumed_token_ids
+                or token.token_id in self._permission_manager._consumed_tokens
+            ):
                 msg = f"Replay attack detected: token '{token.token_id}' has already been consumed."
                 logger.warning(msg)
                 raise DesktopTokenReplayError(msg)
@@ -330,7 +371,11 @@ class DesktopAuthorizationGate:
                 raise DesktopTokenExpiredError(msg)
 
             # Action type binding check
-            req_act_type = request.action_type.value if isinstance(request.action_type, DesktopActionType) else str(request.action_type)
+            req_act_type = (
+                request.action_type.value
+                if isinstance(request.action_type, DesktopActionType)
+                else str(request.action_type)
+            )
             if token.action_type != req_act_type:
                 msg = f"Token action_type mismatch: expected '{req_act_type}', got '{token.action_type}'."
                 logger.warning(msg)
@@ -340,10 +385,17 @@ class DesktopAuthorizationGate:
             token_target = token.target.strip().lower()
             req_target = request.target.strip().lower()
             target_matched = token_target == req_target
-            if not target_matched and request.action_type == DesktopActionType.APP_LAUNCH:
+            if (
+                not target_matched
+                and request.action_type == DesktopActionType.APP_LAUNCH
+            ):
                 token_basename = Path(token_target).name.lower()
                 req_basename = Path(req_target).name.lower()
-                target_matched = (token_target == req_basename) or (token_basename == req_target) or (token_basename == req_basename)
+                target_matched = (
+                    (token_target == req_basename)
+                    or (token_basename == req_target)
+                    or (token_basename == req_basename)
+                )
 
             if not target_matched:
                 msg = f"Token target mismatch: expected '{request.target}', got '{token.target}'."
@@ -357,9 +409,13 @@ class DesktopAuthorizationGate:
                 logger.warning(msg)
                 raise DesktopTokenMismatchError(msg)
 
-            # Inspect ApprovalStore record if registered
+            # Inspect ApprovalStore record if registered (fail closed if missing)
             if act_id:
                 act = self._approval_store.get_action(act_id)
+                if not act:
+                    msg = f"Action ID '{act_id}' not found in ApprovalStore; failing closed."
+                    logger.warning(msg)
+                    raise DesktopAuthorizationError(msg)
                 if act:
                     if act.status == STATUS_EXECUTED:
                         msg = f"Action ID '{act_id}' in ApprovalStore was already executed (replay attack)."
@@ -382,8 +438,13 @@ class DesktopAuthorizationGate:
                     # Payload parameter equality check (redacted text fields compared safely)
                     if isinstance(act.payload, dict):
                         stored_params = act.payload.get("parameters")
-                        expected_params = self._redact_parameters_for_store(request.parameters)
-                        if stored_params is not None and stored_params != expected_params:
+                        expected_params = self._redact_parameters_for_store(
+                            request.parameters
+                        )
+                        if (
+                            stored_params is not None
+                            and stored_params != expected_params
+                        ):
                             msg = "Parameter tampering detected: request parameters differ from registered action payload."
                             logger.warning(msg)
                             raise DesktopParameterTamperingError(msg)
@@ -436,7 +497,9 @@ class DesktopAuthorizationGate:
     # Prepared Action Boundaries (Substage 10.3: Gating Only)
     # -------------------------------------------------------------------------
 
-    def prepare_keyboard_input(self, request: DesktopActionRequest, **kwargs: Any) -> DesktopActionRequest:
+    def prepare_keyboard_input(
+        self, request: DesktopActionRequest, **kwargs: Any
+    ) -> DesktopActionRequest:
         """Validate and authorize a keyboard input request without injecting events.
 
         Args:
@@ -451,12 +514,16 @@ class DesktopAuthorizationGate:
             ValueError: If action_type is not KEYBOARD_INPUT.
         """
         if request.action_type != DesktopActionType.KEYBOARD_INPUT:
-            raise ValueError(f"Expected action_type KEYBOARD_INPUT, got {request.action_type}.")
+            raise ValueError(
+                f"Expected action_type KEYBOARD_INPUT, got {request.action_type}."
+            )
 
         self.authorize(request, **kwargs)
         return request
 
-    def prepare_mouse_input(self, request: DesktopActionRequest, **kwargs: Any) -> DesktopActionRequest:
+    def prepare_mouse_input(
+        self, request: DesktopActionRequest, **kwargs: Any
+    ) -> DesktopActionRequest:
         """Validate and authorize a mouse input request without injecting events.
 
         Args:
@@ -471,12 +538,16 @@ class DesktopAuthorizationGate:
             ValueError: If action_type is not MOUSE_INPUT.
         """
         if request.action_type != DesktopActionType.MOUSE_INPUT:
-            raise ValueError(f"Expected action_type MOUSE_INPUT, got {request.action_type}.")
+            raise ValueError(
+                f"Expected action_type MOUSE_INPUT, got {request.action_type}."
+            )
 
         self.authorize(request, **kwargs)
         return request
 
-    def prepare_window_action(self, request: DesktopActionRequest, **kwargs: Any) -> DesktopActionRequest:
+    def prepare_window_action(
+        self, request: DesktopActionRequest, **kwargs: Any
+    ) -> DesktopActionRequest:
         """Validate and authorize a window interaction or closure request.
 
         Args:
@@ -491,8 +562,13 @@ class DesktopAuthorizationGate:
             WaylandUnsupportedOperationError: If window move/resize/repositioning is attempted.
             ValueError: If action_type is neither WINDOW_INTERACT nor WINDOW_CLOSE.
         """
-        if request.action_type not in (DesktopActionType.WINDOW_INTERACT, DesktopActionType.WINDOW_CLOSE):
-            raise ValueError(f"Expected WINDOW_INTERACT or WINDOW_CLOSE, got {request.action_type}.")
+        if request.action_type not in (
+            DesktopActionType.WINDOW_INTERACT,
+            DesktopActionType.WINDOW_CLOSE,
+        ):
+            raise ValueError(
+                f"Expected WINDOW_INTERACT or WINDOW_CLOSE, got {request.action_type}."
+            )
 
         # Enforce Wayland boundary restrictions
         operation = str(request.parameters.get("operation", "")).lower()

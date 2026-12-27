@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import io
 import logging
 import os
+import sys
 from pathlib import Path
 import shutil
 import stat
@@ -49,6 +50,7 @@ logger = logging.getLogger(__name__)
 # Exceptions
 # -----------------------------------------------------------------------------
 
+
 class WebcamCaptureError(VisionError):
     """Base exception for camera and webcam capture operations."""
 
@@ -77,6 +79,7 @@ class CameraDeviceBusyError(WebcamCaptureError):
 # Device Validation
 # -----------------------------------------------------------------------------
 
+
 def validate_camera_device(device_path: Union[str, Path]) -> Path:
     """Validate camera device node for security, path containment, and device type.
 
@@ -92,9 +95,16 @@ def validate_camera_device(device_path: Union[str, Path]) -> Path:
     if not device_path:
         raise InvalidCameraDeviceError("Camera device path cannot be empty.")
 
+    if sys.platform != "linux":
+        raise InvalidCameraDeviceError(
+            f"V4L2 camera capture is only supported on Linux (current platform: '{sys.platform}')."
+        )
+
     raw_p = Path(device_path)
     if ".." in raw_p.parts:
-        raise InvalidCameraDeviceError(f"Path traversal ('..') detected in camera device path: '{device_path}'")
+        raise InvalidCameraDeviceError(
+            f"Path traversal ('..') detected in camera device path: '{device_path}'"
+        )
 
     dev_root = Path("/dev").resolve()
     resolved_p = raw_p.resolve()
@@ -107,12 +117,16 @@ def validate_camera_device(device_path: Union[str, Path]) -> Path:
         )
 
     if not resolved_p.exists():
-        raise CameraDeviceNotFoundError(f"Camera device node does not exist: '{device_path}'")
+        raise CameraDeviceNotFoundError(
+            f"Camera device node does not exist: '{device_path}'"
+        )
 
     try:
         st = os.stat(resolved_p)
     except OSError as exc:
-        raise CameraDeviceNotFoundError(f"Failed to inspect camera device '{device_path}': {exc}") from exc
+        raise CameraDeviceNotFoundError(
+            f"Failed to inspect camera device '{device_path}': {exc}"
+        ) from exc
 
     if not stat.S_ISCHR(st.st_mode):
         raise InvalidCameraDeviceError(
@@ -125,6 +139,7 @@ def validate_camera_device(device_path: Union[str, Path]) -> Path:
 # -----------------------------------------------------------------------------
 # Backends
 # -----------------------------------------------------------------------------
+
 
 class WebcamCaptureBackend(abc.ABC):
     """Abstract interface for camera capture backends."""
@@ -168,12 +183,18 @@ class FFmpegWebcamBackend(WebcamCaptureBackend):
         cmd = [
             self.ffmpeg_path,
             "-hide_banner",
-            "-loglevel", "error",
-            "-f", "v4l2",
-            "-i", str(device_path),
-            "-frames:v", "1",
-            "-f", "image2pipe",
-            "-vcodec", "png",
+            "-loglevel",
+            "error",
+            "-f",
+            "v4l2",
+            "-i",
+            str(device_path),
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
             "-",
         ]
 
@@ -187,10 +208,14 @@ class FFmpegWebcamBackend(WebcamCaptureBackend):
         except ScreenCaptureError as exc:
             err_msg = str(exc)
             if "Device or resource busy" in err_msg or "EBUSY" in err_msg:
-                raise CameraDeviceBusyError(f"Camera device '{device_path}' is busy: {err_msg}") from exc
+                raise CameraDeviceBusyError(
+                    f"Camera device '{device_path}' is busy: {err_msg}"
+                ) from exc
             if isinstance(exc, (CaptureTimeoutError, CapturePayloadLimitExceededError)):
                 raise
-            raise WebcamCaptureError(f"ffmpeg camera capture failed: {err_msg}") from exc
+            raise WebcamCaptureError(
+                f"ffmpeg camera capture failed: {err_msg}"
+            ) from exc
 
 
 class MockWebcamBackend(WebcamCaptureBackend):
@@ -227,7 +252,9 @@ class MockWebcamBackend(WebcamCaptureBackend):
             deadline = time.monotonic() + self._delay
             while time.monotonic() < deadline:
                 if cancellation_token and cancellation_token.is_cancelled:
-                    raise InterruptionError(cancellation_token.reason or "Cancelled during mock delay")
+                    raise InterruptionError(
+                        cancellation_token.reason or "Cancelled during mock delay"
+                    )
                 time.sleep(min(0.01, max(0.001, deadline - time.monotonic())))
         if cancellation_token and cancellation_token.is_cancelled:
             raise InterruptionError(cancellation_token.reason or "Cancelled by user")
@@ -235,6 +262,7 @@ class MockWebcamBackend(WebcamCaptureBackend):
             raise self._exception_to_raise
         if self._sample_bytes is None:
             from PIL import Image
+
             buf = io.BytesIO()
             Image.new("RGB", (10, 10), (255, 128, 0)).save(buf, format="PNG")
             return buf.getvalue()
@@ -248,6 +276,7 @@ class MockWebcamBackend(WebcamCaptureBackend):
 # -----------------------------------------------------------------------------
 # Service
 # -----------------------------------------------------------------------------
+
 
 class WebcamCaptureService:
     """Service for authorized, on-demand camera frame capture.
@@ -293,7 +322,9 @@ class WebcamCaptureService:
     ) -> CaptureResult:
         """Capture a single camera frame on-demand with strict authorization."""
         if cancellation_token and cancellation_token.is_cancelled:
-            raise InterruptionError(cancellation_token.reason or "Capture cancelled by user")
+            raise InterruptionError(
+                cancellation_token.reason or "Capture cancelled by user"
+            )
 
         # 1. HARDWARE PROTECTION BOUNDARY:
         # Evaluate and authorize BEFORE touching or validating the hardware device node!
@@ -315,7 +346,9 @@ class WebcamCaptureService:
 
         # 2. Check cancellation after interactive confirmation prompt
         if cancellation_token and cancellation_token.is_cancelled:
-            raise InterruptionError(cancellation_token.reason or "Capture cancelled by user")
+            raise InterruptionError(
+                cancellation_token.reason or "Capture cancelled by user"
+            )
 
         # 3. Validate device node ONLY AFTER authorization has succeeded
         validated_device = validate_camera_device(device_path)
@@ -330,7 +363,9 @@ class WebcamCaptureService:
 
         # 5. Process through safe ephemeral file
         with self.file_interface.safe_temp_image(raw_bytes, suffix=".png") as temp_file:
-            processed = self.processor.process(temp_file, preferred_format=preferred_format)
+            processed = self.processor.process(
+                temp_file, preferred_format=preferred_format
+            )
 
         captured_at = datetime.now(timezone.utc).isoformat()
         result = CaptureResult(

@@ -1,8 +1,8 @@
-# Tom External Agent Integration — Phase 1 MCP Interface Specification
+# Tom External Agent Integration — MCP Interface Specification (9-Tool Runtime Contract)
 
-- **Status:** Phase 1 Contract Finalized; Phase 2 STDIO server implemented (`jarvis mcp serve`)
+- **Status:** Phase 8.5 runtime STDIO server implemented (`jarvis mcp serve`, 9 tools); Agensi v1.0 remains on the original 3-tool contract
 - **Target Principal:** `agent_id = "mcp"` (`default_deny=True`, isolated from `"_default"`)
-- **Primary Transport (Phase 2):** Local STDIO (`jarvis mcp serve`)
+- **Primary Transport:** Local STDIO (`jarvis mcp serve`)
 
 ---
 
@@ -131,7 +131,7 @@
     }
   }
 }
-```
+- **Contract:** See Section 1.2 for full state-transition, migration, and isolation requirements.
 
 ---
 
@@ -175,10 +175,11 @@
 ```json
 {
   "type": "object",
-  "required": ["query", "count", "results", "untrusted_notice"],
+  "required": ["query", "count", "results", "truncated", "untrusted_notice"],
   "properties": {
     "query": { "type": "string" },
     "count": { "type": "integer", "minimum": 0, "maximum": 10 },
+    "truncated": { "type": "boolean" },
     "untrusted_notice": { "type": "string" },
     "results": {
       "type": "array",
@@ -197,7 +198,7 @@
     }
   }
 }
-```
+- **Contract:** See Section 1.2 for full state-transition, migration, and isolation requirements.
 
 ---
 
@@ -258,3 +259,53 @@
   }
 }
 ```
+
+---
+
+### 3.4 `tom_retrieve_knowledge` (Phase 8.1)
+- **Purpose:** Read-only offline BM25 retrieval (`embedder=None`) from the local `KnowledgeStore` (`mode=ro`, `PRAGMA query_only=ON`). Returns empty results without creating files if the database is absent.
+- **Required Capability:** `knowledge:read`
+- **Timeout:** `5.0s`
+- **Inputs (`extra="forbid"`):** `query` (`1..512` chars), optional `top_k` (`1..10`, default `5`), optional `source`, optional `doc_type`.
+- **Outputs:** `query`, `count`, `truncated`, `untrusted_notice`, and allowlisted `results` containing `id`, `source`, `doc_type`, `title`, `content_wrapped` (`<untrusted_content>` framed, `BoundaryGuard(mode="redact", require_scanners=True)` + `CredentialStripper` + local path masking), `score`, and allowlisted provenance metadata.
+
+---
+
+### 3.5 `tom_list_tasks` (Phase 8.1 / 8.3)
+- **Purpose:** Read-only listing of personal tasks from `~/.openjarvis/personal_tasks.db` (`mode=ro`, `PRAGMA query_only=ON`) and explicitly classified user tasks (`metadata["kind"] == "task"`) from `TomTaskManager(read_only=True)`. Excludes scheduler jobs, reminders, and executor records.
+- **Required Capability:** `tasks:read`
+- **Timeout:** `5.0s`
+- **Inputs (`extra="forbid"`):** optional `status`, optional `limit` (`1..50`).
+- **Outputs:** `count`, `truncated`, `untrusted_notice`, and `tasks` array of sanitized task records.
+
+---
+
+### 3.6 `tom_create_note` (Phase 8.2)
+- **Purpose:** Create a Markdown note inside the fixed root `~/.openjarvis/notes/` with atomic exclusive creation (`dir_fd` + `O_NOFOLLOW` + `O_CREAT | O_EXCL`, `0700` dir / `0600` file, `fsync`).
+- **Required Capability:** `notes:write`
+- **Timeout:** `5.0s` (shared write limiter `5` req/min / burst `2`, `MAX_CONCURRENT_WRITES=1`)
+- **Contract:** See Section 1.2 for full input, output, and `BoundaryGuard(mode="block")` security requirements.
+
+---
+
+### 3.7 `tom_create_task` (Phase 8.3)
+- **Purpose:** Create a non-executable personal task in `~/.openjarvis/personal_tasks.db` (isolated from `scheduler.db`).
+- **Required Capability:** `tasks:write`
+- **Timeout:** `5.0s` (shared write limiter `5` req/min / burst `2`, `MAX_CONCURRENT_WRITES=1`)
+- **Contract:** See Section 1.2 for full input, output, and `BoundaryGuard(mode="block")` security requirements.
+
+---
+
+### 3.8 `tom_update_task` (Phase 8.5)
+- **Purpose:** Update mutable fields of an existing `open` personal task (`^ptask_[0-9a-f]{12}$`) inside an atomic `BEGIN IMMEDIATE` transaction. Completed tasks are immutable (`TASK_COMPLETED`).
+- **Required Capability:** `tasks:write`
+- **Timeout:** `5.0s` (shared write limiter `5` req/min / burst `2`, `MAX_CONCURRENT_WRITES=1`)
+- **Contract:** See Section 1.2 for full omission vs `null`, output, and security requirements.
+
+---
+
+### 3.9 `tom_complete_task` (Phase 8.4)
+- **Purpose:** Transition an existing personal task (`^ptask_[0-9a-f]{12}$`) from `open` → `completed` idempotently inside an atomic `BEGIN IMMEDIATE` transaction.
+- **Required Capability:** `tasks:write`
+- **Timeout:** `5.0s` (shared write limiter `5` req/min / burst `2`, `MAX_CONCURRENT_WRITES=1`)
+- **Contract:** See Section 1.2 for full state-transition, migration, and isolation requirements.
