@@ -55,7 +55,17 @@ Configure your local MCP-compatible client to launch the server using your Tom v
 }
 ```
 
-> **Note:** `jarvis mcp` automatically skips PyPI update checks; `OPENJARVIS_NO_UPDATE_CHECK=1` is included as an extra safeguard. On Linux/POSIX, use `<path-to-tom-venv>/bin/jarvis` or `<path-to-tom-venv>/bin/python` (verified on Linux). On Windows (not live-tested in this environment), use `<path-to-tom-venv>\\Scripts\\jarvis.exe` or `<path-to-tom-venv>\\Scripts\\python.exe`.
+> **Note:** `jarvis mcp` automatically skips PyPI update checks; `OPENJARVIS_NO_UPDATE_CHECK=1` is included as an extra safeguard. On Linux/POSIX, use `<path-to-tom-venv>/bin/jarvis` or `<path-to-tom-venv>/bin/python` (both invoke the same entrypoint and were verified on Linux). On Windows (not live-tested in this environment), use `<path-to-tom-venv>\\Scripts\\jarvis.exe` or `<path-to-tom-venv>\\Scripts\\python.exe`. You may optionally add `"PYTHONUNBUFFERED": "1"` to `env` for unbuffered `stderr` diagnostics.
+
+### Client Configuration File Locations
+
+| Client | Configuration Path | Notes |
+| :--- | :--- | :--- |
+| **Claude Desktop (macOS)** | `~/Library/Application Support/Claude/claude_desktop_config.json` | Not live-tested in this Linux environment |
+| **Claude Desktop (Windows)** | `%APPDATA%\Claude\claude_desktop_config.json` | Not live-tested in this Linux environment |
+| **Cursor (Global)** | `~/.cursor/mcp.json` | `"type": "stdio"` is optional for local STDIO servers |
+| **Cursor (Project)** | `.cursor/mcp.json` | Scoped to a single workspace |
+| **Claude Code CLI** | `claude mcp add-json` or `--mcp-config <file>` | Use `--strict-mcp-config` for isolated testing |
 
 ---
 

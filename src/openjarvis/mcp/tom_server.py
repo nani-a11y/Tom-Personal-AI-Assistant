@@ -1542,12 +1542,32 @@ def _configure_stderr_logging() -> None:
         oj_logger.propagate = False
 
 
+def _prewarm_status_imports() -> None:
+    """Pre-import modules used by ``tom_status`` before serving requests.
+
+    Keeps cold-start ``tom_status`` calls well inside ``STATUS_TIMEOUT_SECONDS``
+    without relaxing the timeout or failing server startup on optional imports.
+    """
+    for mod in (
+        "httpx",
+        "openjarvis.cli.daemon_cmd",
+        "openjarvis.core.config",
+        "openjarvis.desktop.service",
+        "openjarvis.engine.ollama",
+    ):
+        try:
+            __import__(mod)
+        except Exception:
+            pass
+
+
 def run_tom_mcp_stdio() -> None:
     """Run the standalone Tom MCP server over local STDIO transport."""
     import anyio
     from mcp.server.stdio import stdio_server
 
     _configure_stderr_logging()
+    _prewarm_status_imports()
     server = build_tom_mcp_server()
 
     async def _serve() -> None:
