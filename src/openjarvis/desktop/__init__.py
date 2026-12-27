@@ -12,16 +12,29 @@ from openjarvis.desktop.app_launcher import (
     SafeAppLauncher,
 )
 from openjarvis.desktop.connection import AtspiConnectionManager
+from openjarvis.desktop.control_service import (
+    DEFAULT_CONTROL_BURST,
+    DEFAULT_CONTROL_RPM,
+    MAX_CLICK_BUTTON,
+    MAX_TYPE_TEXT_CHARS,
+    DesktopActionPreview,
+    DesktopControlError,
+    DesktopControlRateLimitError,
+    DesktopControlService,
+    DesktopControlStatus,
+    DesktopSensitiveTargetError,
+    SafeWindowSummary,
+)
 from openjarvis.desktop.discovery import (
     DesktopDiscoveryService,
     safe_get_action_name,
     safe_get_text,
 )
 from openjarvis.desktop.input_controller import (
+    KEY_NAME_MAP,
     AtspiInputBackend,
     BaseInputBackend,
     DesktopActionController,
-    KEY_NAME_MAP,
     MockInputBackend,
     resolve_keysym,
 )
@@ -35,8 +48,8 @@ from openjarvis.desktop.models import (
     AppLaunchPolicy,
     AppLaunchRequest,
     AppLaunchResult,
-    AppNotAllowedError,
     ApplicationInfo,
+    AppNotAllowedError,
     AtspiConnectionError,
     AtspiConnectionTimeoutError,
     AtspiDisconnectedError,
@@ -96,6 +109,17 @@ from openjarvis.desktop.visual_grounding import (
 from openjarvis.desktop.window_manager import DesktopWindowManager
 
 __all__ = [
+    "DEFAULT_CONTROL_BURST",
+    "DEFAULT_CONTROL_RPM",
+    "MAX_CLICK_BUTTON",
+    "MAX_TYPE_TEXT_CHARS",
+    "DesktopActionPreview",
+    "DesktopControlError",
+    "DesktopControlRateLimitError",
+    "DesktopControlService",
+    "DesktopControlStatus",
+    "DesktopSensitiveTargetError",
+    "SafeWindowSummary",
     "AtspiConnectionManager",
     "DesktopDiscoveryService",
     "DesktopWindowManager",
