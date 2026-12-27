@@ -35,6 +35,7 @@ def _should_skip_update_check(ctx: click.Context, argv: list[str]) -> bool:
         "voice-session",
         "intent",
         "cyber",
+        "unified",
     ):
         return True
     return ctx.invoked_subcommand == "scan" and "--data-boundaries" in argv
@@ -242,6 +243,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
         ("openjarvis.cli.voice_session_cmd", "voice_session", "voice-session"),
         ("openjarvis.cli.intent_cmd", "intent", "intent"),
         ("openjarvis.cli.cyber_cmd", "cyber", "cyber"),
+        ("openjarvis.cli.unified_cmd", "unified", "unified"),
     ):
         try:
             import importlib as _importlib
