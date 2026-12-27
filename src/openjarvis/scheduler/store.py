@@ -52,8 +52,27 @@ VALUES (?, ?, ?, ?, ?, ?)
 class SchedulerStore:
     """SQLite CRUD store for scheduled tasks and their run logs."""
 
-    def __init__(self, db_path: str | Path) -> None:
+    def __init__(self, db_path: str | Path, *, read_only: bool = False) -> None:
         self._db_path = str(db_path)
+        self._read_only = read_only
+        if read_only:
+            if self._db_path == ":memory:":
+                raise ValueError("Cannot open :memory: database in read-only mode.")
+            path_obj = Path(self._db_path)
+            if not path_obj.is_file():
+                raise FileNotFoundError(
+                    f"Scheduler database does not exist: {self._db_path}"
+                )
+            uri = f"{path_obj.resolve().as_uri()}?mode=ro"
+            self._conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+            try:
+                self._conn.row_factory = sqlite3.Row
+                self._conn.execute("PRAGMA query_only=ON;")
+            except Exception:
+                self._conn.close()
+                raise
+            return
+
         self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute(_CREATE_TASKS_TABLE)
@@ -149,7 +168,10 @@ class SchedulerStore:
 
     def close(self) -> None:
         """Close the underlying SQLite connection."""
-        self._conn.close()
+        try:
+            self._conn.close()
+        except Exception:
+            pass
 
     # -- Helpers -------------------------------------------------------------
 

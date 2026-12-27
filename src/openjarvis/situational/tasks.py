@@ -72,7 +72,14 @@ def is_user_task_item(item: TaskItem) -> bool:
 class TomTaskManager:
     """Manager for Tom's tasks, deadlines, and schedule awareness."""
 
-    def __init__(self, store: Optional[SchedulerStore] = None, db_path: Optional[str | Path] = None) -> None:
+    def __init__(
+        self,
+        store: Optional[SchedulerStore] = None,
+        db_path: Optional[str | Path] = None,
+        *,
+        read_only: bool = False,
+    ) -> None:
+        self._owns_store = store is None
         if store is not None:
             self._store = store
         else:
@@ -80,8 +87,11 @@ class TomTaskManager:
                 config = load_config()
                 sched_cfg = getattr(config, "scheduler", None)
                 db_path = getattr(sched_cfg, "db_path", None) or str(DEFAULT_CONFIG_DIR / "scheduler.db")
-            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-            self._store = SchedulerStore(db_path)
+            if read_only:
+                self._store = SchedulerStore(db_path, read_only=True)
+            else:
+                Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+                self._store = SchedulerStore(db_path)
 
     def create_task(
         self,
@@ -318,8 +328,15 @@ class TomTaskManager:
         return True
 
     def close(self) -> None:
-        """Close connection to SchedulerStore if open."""
-        if hasattr(self, "_store") and hasattr(self._store, "_conn") and self._store._conn:
+        """Close connection to SchedulerStore if owned by this manager."""
+        if not getattr(self, "_owns_store", True):
+            return
+        if hasattr(self, "_store") and hasattr(self._store, "close"):
+            try:
+                self._store.close()
+            except Exception:
+                pass
+        elif hasattr(self, "_store") and hasattr(self._store, "_conn") and self._store._conn:
             try:
                 self._store._conn.close()
             except Exception:

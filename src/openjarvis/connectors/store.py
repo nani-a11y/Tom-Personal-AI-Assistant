@@ -156,13 +156,37 @@ class KnowledgeStore(MemoryBackend):
 
     backend_id: str = "knowledge"
 
-    def __init__(self, db_path: Union[str, Path] = "") -> None:
+    def __init__(
+        self,
+        db_path: Union[str, Path] = "",
+        *,
+        read_only: bool = False,
+    ) -> None:
         if not db_path:
             from openjarvis.core.config import DEFAULT_CONFIG_DIR
 
             db_path = DEFAULT_CONFIG_DIR / "knowledge.db"
 
         self._db_path = str(db_path)
+        self._read_only = read_only
+        if read_only:
+            if self._db_path == ":memory:":
+                raise ValueError("Cannot open :memory: database in read-only mode.")
+            path_obj = Path(self._db_path)
+            if not path_obj.is_file():
+                raise FileNotFoundError(
+                    f"Knowledge database does not exist: {self._db_path}"
+                )
+            uri = f"{path_obj.resolve().as_uri()}?mode=ro"
+            self._conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+            try:
+                self._conn.row_factory = sqlite3.Row
+                self._conn.execute("PRAGMA query_only=ON;")
+            except Exception:
+                self._conn.close()
+                raise
+            return
+
         # Ensure the parent directory exists (skip for :memory:)
         if self._db_path != ":memory:":
             from openjarvis.security.file_utils import secure_create
