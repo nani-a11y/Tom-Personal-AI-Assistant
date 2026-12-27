@@ -1,10 +1,12 @@
 """Standalone local STDIO MCP server for Tom Personal AI Assistant.
 
-Exposes an explicit, hard-coded allowlist of three capabilities to local
+Exposes an explicit, hard-coded allowlist of five capabilities to local
 MCP-compatible clients without exposing Tom's internal tool registry:
 
 - ``tom_status``: Read-only operational status (works offline).
 - ``tom_search_memory``: Read-only, redacted, untrusted-framed ``TomMemory`` search.
+- ``tom_retrieve_knowledge``: Read-only offline BM25 ``KnowledgeStore`` search.
+- ``tom_list_tasks``: Read-only listing of explicitly classified user tasks.
 - ``tom_ask``: Controlled local-only LLM invocation (no cloud fallback, no tools).
 
 Every invocation runs under the isolated ``mcp`` capability principal
@@ -1205,13 +1207,13 @@ def _execute_tom_retrieve_knowledge(
         wrapped = wrap_untrusted_content(
             sanitized, source="knowledge_store", data_type="document"
         )
+        raw_id = (
+            meta.get("chunk_id") or meta.get("id") or getattr(item, "doc_id", "") or ""
+        )
         # Strict provenance allowlist — never emit raw metadata dicts.
         results.append(
             {
-                "id": sec.sanitize_text(
-                    str(meta.get("id", getattr(item, "doc_id", ""))),
-                    destination=dest,
-                ),
+                "id": sec.sanitize_text(str(raw_id), destination=dest),
                 "source": sec.sanitize_text(
                     str(meta.get("source", getattr(item, "source", ""))),
                     destination=dest,

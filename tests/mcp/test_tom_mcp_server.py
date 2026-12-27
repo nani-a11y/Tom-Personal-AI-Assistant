@@ -1093,8 +1093,85 @@ class TestPhase8ReadOnlyCapabilities:
             MAX_RESPONSE_BYTES
         )
 
-    def test_task_classification_excludes_scheduler_and_cron_jobs(self):
+    def test_retrieve_knowledge_id_resolution_order_and_real_shape(self, tmp_path):
+        from types import SimpleNamespace
+
+        from openjarvis.connectors.store import KnowledgeStore
+        from openjarvis.mcp.tom_server import (
+            TomRetrieveKnowledgeOutput,
+            run_tom_retrieve_knowledge,
+        )
+
+        # Real KnowledgeStore.retrieve() shape (sets metadata["chunk_id"], no doc_id).
+        store = KnowledgeStore(db_path=tmp_path / "knowledge.db")
+        chunk_id = store.store(
+            "Local architecture note about widgets",
+            source="notes",
+            source_id="src-1",
+            doc_type="note",
+            title="Widgets",
+            author="alice",
+        )
+        real_out = run_tom_retrieve_knowledge(
+            query="widgets",
+            top_k=5,
+            knowledge_getter=lambda: store,
+        )
+        real_parsed = TomRetrieveKnowledgeOutput.model_validate(real_out)
+        assert real_parsed.count == 1
+        assert real_parsed.results[0].id == chunk_id
+
+        # Explicit precedence: chunk_id -> id -> doc_id -> ""
+        class _FakeStore:
+            def retrieve(self, _query, **_kwargs):
+                return [
+                    SimpleNamespace(
+                        doc_id="doc-1",
+                        source="s",
+                        score=1.0,
+                        content="a",
+                        metadata={"chunk_id": "chk-1", "id": "meta-1"},
+                    ),
+                    SimpleNamespace(
+                        doc_id="doc-2",
+                        source="s",
+                        score=0.9,
+                        content="b",
+                        metadata={"id": "meta-2"},
+                    ),
+                    SimpleNamespace(
+                        doc_id="doc-3",
+                        source="s",
+                        score=0.8,
+                        content="c",
+                        metadata={},
+                    ),
+                    SimpleNamespace(
+                        source="s",
+                        score=0.7,
+                        content="d",
+                        metadata={},
+                    ),
+                ]
+
+        order_out = run_tom_retrieve_knowledge(
+            query="test",
+            top_k=5,
+            knowledge_getter=lambda: _FakeStore(),
+        )
+        order_parsed = TomRetrieveKnowledgeOutput.model_validate(order_out)
+        assert [r.id for r in order_parsed.results] == [
+            "chk-1",
+            "meta-2",
+            "doc-3",
+            "",
+        ]
+
+    def test_task_classification_fail_closed_requires_explicit_kind(self):
+        from openjarvis.situational import tasks as tasks_mod
         from openjarvis.situational.tasks import TaskItem, is_user_task_item
+
+        assert "is_user_task_item" in tasks_mod.__all__
 
         # Explicit user task
         assert is_user_task_item(
@@ -1107,8 +1184,8 @@ class TestPhase8ReadOnlyCapabilities:
                 metadata={"kind": "task"},
             )
         )
-        # Legacy user task (no kind field, task_ prefix + once)
-        assert is_user_task_item(
+        # Legacy record without explicit kind is excluded (fail-closed)
+        assert not is_user_task_item(
             TaskItem(
                 id="task_abcd1234",
                 prompt="Legacy todo",
@@ -1118,28 +1195,51 @@ class TestPhase8ReadOnlyCapabilities:
                 metadata={},
             )
         )
-        # Cron job even if ID starts with task_
+        # TomTaskExecutor automated record (task_ + once, no kind) excluded
         assert not is_user_task_item(
             TaskItem(
-                id="task_cron9999",
-                prompt="Nightly report",
+                id="task_exec5678",
+                prompt="run: echo hello",
+                status="active",
+                priority="medium",
+                schedule_type="once",
+                metadata={"priority": "medium", "command": "echo hello"},
+            )
+        )
+        # Reminder excluded
+        assert not is_user_task_item(
+            TaskItem(
+                id="rem_8b2d7763",
+                prompt="Stand up",
+                status="active",
+                priority="medium",
+                schedule_type="once",
+                metadata={"is_reminder": True},
+            )
+        )
+        # Operator task excluded
+        assert not is_user_task_item(
+            TaskItem(
+                id="operator:daily",
+                prompt="Digest",
                 status="active",
                 priority="medium",
                 schedule_type="cron",
-                metadata={},
+                metadata={"operator_id": "daily"},
             )
         )
-        # Interval job excluded
-        assert not is_user_task_item(
-            TaskItem(
-                id="task_intv1111",
-                prompt="Ping",
-                status="active",
-                priority="medium",
-                schedule_type="interval",
-                metadata={},
+        # TaskScheduler bare hex IDs excluded (once, interval, cron)
+        for sched_type in ("once", "interval", "cron"):
+            assert not is_user_task_item(
+                TaskItem(
+                    id="ef4d964d6b5744a7",
+                    prompt="Scheduled job",
+                    status="active",
+                    priority="medium",
+                    schedule_type=sched_type,
+                    metadata={},
+                )
             )
-        )
         # Explicit scheduler kind excluded even if once + task_ prefix
         assert not is_user_task_item(
             TaskItem(

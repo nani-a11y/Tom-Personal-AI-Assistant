@@ -58,19 +58,15 @@ class TaskItem:
 
 
 def is_user_task_item(item: TaskItem) -> bool:
-    """Return True only when *item* is a user task, not a cron/scheduler job.
+    """Return True only when *item* is explicitly classified as a user task.
 
-    Classification rule (backward-compatible and fail-closed):
-    - If ``metadata["kind"]`` is explicitly present, require ``kind == "task"``.
-    - For legacy records created before ``kind`` existed, require the
-      ``TomTaskManager`` ID prefix (``task_``) **and** ``schedule_type == "once"``.
-      Any ``cron`` or ``interval`` job is excluded.
+    Fail-closed policy: requires ``metadata["kind"] == "task"``. Legacy records
+    without an explicit ``kind`` marker, cron/interval scheduler jobs,
+    reminders, operator tasks, and ``TomTaskExecutor`` automated records are
+    all excluded so they can never be misclassified as user tasks.
     """
     meta = item.metadata if isinstance(item.metadata, dict) else {}
-    kind = meta.get("kind")
-    if kind is not None:
-        return kind == "task"
-    return item.id.startswith("task_") and item.schedule_type == "once"
+    return meta.get("kind") == "task"
 
 
 class TomTaskManager:
@@ -99,7 +95,7 @@ class TomTaskManager:
         """Create and persist a task in SchedulerStore."""
         task_id = f"task_{uuid.uuid4().hex[:8]}"
         meta = dict(metadata) if metadata else {}
-        meta.setdefault("kind", "task")
+        meta["kind"] = "task"
         prio = priority.lower() if priority.lower() in ("high", "medium", "low") else "medium"
         meta["priority"] = prio
 
@@ -355,4 +351,5 @@ class TomTaskManager:
 __all__ = [
     "TaskItem",
     "TomTaskManager",
+    "is_user_task_item",
 ]
