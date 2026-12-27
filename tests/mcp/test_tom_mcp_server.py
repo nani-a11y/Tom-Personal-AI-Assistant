@@ -864,3 +864,29 @@ class TestTomMCPProxyIsolation:
         finally:
             isolated.close()
             default_engine.close()
+
+
+class TestPhase7Interop:
+    """Phase 7 MCP interoperability and cold-start regression tests."""
+
+    def test_status_timeout_constant_preserved(self):
+        from openjarvis.mcp.tom_server import STATUS_TIMEOUT_SECONDS
+
+        assert STATUS_TIMEOUT_SECONDS == 5.0
+
+    def test_prewarm_status_imports_swallows_errors(self, monkeypatch):
+        from openjarvis.mcp import tom_server
+
+        calls: list[str] = []
+
+        def _fake_import(name: str, *args: object, **kwargs: object) -> None:
+            calls.append(name)
+            raise ImportError(f"missing {name}")
+
+        monkeypatch.setattr("builtins.__import__", _fake_import)
+        # Must never raise even if optional imports fail at startup.
+        tom_server._prewarm_status_imports()
+        assert "openjarvis.desktop.service" in calls
+        assert "openjarvis.cli.daemon_cmd" in calls
+        assert "openjarvis.core.config" in calls
+        assert "openjarvis.engine.ollama" in calls
