@@ -24,6 +24,7 @@ class Capability(str, Enum):
     MEMORY_WRITE = "memory:write"
     KNOWLEDGE_READ = "knowledge:read"
     TASKS_READ = "tasks:read"
+    NOTES_WRITE = "notes:write"
     CHANNEL_SEND = "channel:send"
     TOOL_INVOKE = "tool:invoke"
     SCHEDULE_CREATE = "schedule:create"
@@ -357,6 +358,7 @@ MCP_DEFAULT_GRANTS = (
     Capability.MEMORY_READ.value,
     Capability.KNOWLEDGE_READ.value,
     Capability.TASKS_READ.value,
+    Capability.NOTES_WRITE.value,
     Capability.TOOL_INVOKE.value,
 )
 MCP_EXPLICIT_DENIES = (

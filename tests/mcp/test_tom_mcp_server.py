@@ -84,7 +84,7 @@ class _DummyCloudEngine(_DummyLocalEngine):
 
 
 class TestTomMCPValidationAndAllowlist:
-    """Verify strict 5-tool allowlist, input bounds, and unknown-tool rejection."""
+    """Verify strict 6-tool allowlist, input bounds, and unknown-tool rejection."""
 
     def test_exact_allowlist_constant(self) -> None:
         assert TOM_MCP_ALLOWED_TOOLS == frozenset(
@@ -93,6 +93,7 @@ class TestTomMCPValidationAndAllowlist:
                 "tom_search_memory",
                 "tom_retrieve_knowledge",
                 "tom_list_tasks",
+                "tom_create_note",
                 "tom_ask",
             }
         )
@@ -106,7 +107,6 @@ class TestTomMCPValidationAndAllowlist:
             "file_read",
             "file_write",
             "memory_store",
-            "tom_create_note",
             "tom_create_task",
             "nonexistent",
         ):
@@ -598,6 +598,7 @@ class TestTomMCPStdioProtocol:
                         "tom_search_memory",
                         "tom_retrieve_knowledge",
                         "tom_list_tasks",
+                        "tom_create_note",
                         "tom_ask",
                     }
                     # Strict schemas: additionalProperties: false and object outputs.
@@ -910,6 +911,7 @@ class TestPhase8ReadOnlyCapabilities:
         assert frozenset(TOOL_CAPABILITIES.keys()) == TOM_MCP_ALLOWED_TOOLS
         assert TOOL_CAPABILITIES["tom_retrieve_knowledge"] == Capability.KNOWLEDGE_READ
         assert TOOL_CAPABILITIES["tom_list_tasks"] == Capability.TASKS_READ
+        assert TOOL_CAPABILITIES["tom_create_note"] == Capability.NOTES_WRITE
         assert TOOL_CAPABILITIES["tom_search_memory"] == Capability.MEMORY_READ
         assert TOOL_CAPABILITIES["tom_status"] == Capability.TOOL_INVOKE
         assert TOOL_CAPABILITIES["tom_ask"] == Capability.TOOL_INVOKE

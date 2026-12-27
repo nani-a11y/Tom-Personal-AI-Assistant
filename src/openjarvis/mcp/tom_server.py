@@ -1,12 +1,13 @@
 """Standalone local STDIO MCP server for Tom Personal AI Assistant.
 
-Exposes an explicit, hard-coded allowlist of five capabilities to local
+Exposes an explicit, hard-coded allowlist of six capabilities to local
 MCP-compatible clients without exposing Tom's internal tool registry:
 
 - ``tom_status``: Read-only operational status (works offline).
 - ``tom_search_memory``: Read-only, redacted, untrusted-framed ``TomMemory`` search.
 - ``tom_retrieve_knowledge``: Read-only offline BM25 ``KnowledgeStore`` search.
 - ``tom_list_tasks``: Read-only listing of explicitly classified user tasks.
+- ``tom_create_note``: Scoped Markdown note creation under ``~/.openjarvis/notes/``.
 - ``tom_ask``: Controlled local-only LLM invocation (no cloud fallback, no tools).
 
 Every invocation runs under the isolated ``mcp`` capability principal
@@ -65,6 +66,7 @@ TOOL_CAPABILITIES: Dict[str, Capability] = {
     "tom_search_memory": Capability.MEMORY_READ,
     "tom_retrieve_knowledge": Capability.KNOWLEDGE_READ,
     "tom_list_tasks": Capability.TASKS_READ,
+    "tom_create_note": Capability.NOTES_WRITE,
     "tom_ask": Capability.TOOL_INVOKE,
 }
 TOM_MCP_ALLOWED_TOOLS = frozenset(TOOL_CAPABILITIES.keys())
@@ -75,11 +77,17 @@ STATUS_TIMEOUT_SECONDS = 5.0
 MEMORY_TIMEOUT_SECONDS = 5.0
 KNOWLEDGE_TIMEOUT_SECONDS = 5.0
 TASKS_TIMEOUT_SECONDS = 5.0
+NOTES_TIMEOUT_SECONDS = 5.0
 ASK_TIMEOUT_SECONDS = 30.0
 MAX_QUERY_CHARS = 512
 MAX_TOP_K = 10
 MAX_KNOWLEDGE_FILTER_CHARS = 128
 MAX_TASK_LIMIT = 25
+MAX_NOTE_TITLE_CHARS = 160
+MAX_NOTE_CONTENT_CHARS = 20_000
+MAX_NOTE_CONTENT_BYTES = 80_000
+MAX_NOTE_TAGS = 10
+MAX_NOTE_TAG_CHARS = 40
 MAX_PROMPT_CHARS = 4096
 MIN_MAX_TOKENS = 16
 MAX_MAX_TOKENS = 512
@@ -88,6 +96,7 @@ MAX_RESPONSE_BYTES = 262_144  # 256 KiB
 # Concurrency caps for async MCP handler execution
 MAX_CONCURRENT_ASK = 2
 MAX_CONCURRENT_READS = 8
+MAX_CONCURRENT_WRITES = 1
 
 VALID_MEMORY_CATEGORIES = frozenset(
     {"user_profile", "project", "episodic", "active_context"}
@@ -110,9 +119,12 @@ _CLOUD_ENGINE_NAMES = frozenset(
     }
 )
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_SINGLE_LINE_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 _USER_HOME_PATH_RE = re.compile(r"(?:/home/[^/\s'\"]+|/Users/[^/\s'\"]+)")
 _DEFAULT_RATE_LIMIT_RPM = 30
 _DEFAULT_RATE_LIMIT_BURST = 10
+_WRITE_RATE_LIMIT_RPM = 5
+_WRITE_RATE_LIMIT_BURST = 2
 
 
 class TomMCPError(Exception):
@@ -368,6 +380,79 @@ class TomListTasksOutput(BaseModel):
     truncated: bool = False
 
 
+class TomCreateNoteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: StrictStr = Field(min_length=1, max_length=MAX_NOTE_TITLE_CHARS)
+    content: StrictStr = Field(min_length=1, max_length=MAX_NOTE_CONTENT_CHARS)
+    tags: List[StrictStr] = Field(default_factory=list, max_length=MAX_NOTE_TAGS)
+
+    @field_validator("title")
+    @classmethod
+    def _validate_title(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("title must be a non-empty string.")
+        if _SINGLE_LINE_CONTROL_CHAR_RE.search(value):
+            raise ValueError("title must not contain control characters.")
+        try:
+            value.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("title must be valid UTF-8.") from exc
+        return value.strip()
+
+    @field_validator("content")
+    @classmethod
+    def _validate_content(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("content must be a non-empty string.")
+        if _CONTROL_CHAR_RE.search(value):
+            raise ValueError("content must not contain control characters.")
+        try:
+            encoded = value.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("content must be valid UTF-8.") from exc
+        if len(encoded) > MAX_NOTE_CONTENT_BYTES:
+            raise ValueError(
+                f"content exceeds maximum UTF-8 byte limit ({MAX_NOTE_CONTENT_BYTES})."
+            )
+        return value
+
+    @field_validator("tags")
+    @classmethod
+    def _validate_tags(cls, value: List[str]) -> List[str]:
+        if len(value) > MAX_NOTE_TAGS:
+            raise ValueError(f"tags must contain at most {MAX_NOTE_TAGS} items.")
+        seen: set[str] = set()
+        cleaned: List[str] = []
+        for raw in value:
+            if not raw.strip():
+                raise ValueError("tags must not contain empty strings.")
+            if len(raw) > MAX_NOTE_TAG_CHARS:
+                raise ValueError(
+                    f"Each tag must be at most {MAX_NOTE_TAG_CHARS} characters."
+                )
+            if _SINGLE_LINE_CONTROL_CHAR_RE.search(raw):
+                raise ValueError("tags must not contain control characters.")
+            try:
+                raw.encode("utf-8", errors="strict")
+            except UnicodeEncodeError as exc:
+                raise ValueError("tags must be valid UTF-8.") from exc
+            tag = raw.strip()
+            if tag not in seen:
+                seen.add(tag)
+                cleaned.append(tag)
+        return cleaned
+
+
+class TomCreateNoteOutput(BaseModel):
+    success: Literal[True]
+    note_id: str
+    title: str
+    relative_path: str
+    created_at: str
+    tags: List[str]
+
+
 class TokenUsage(BaseModel):
     prompt_tokens: int
     completion_tokens: int
@@ -480,18 +565,32 @@ class TomMCPSecurityContext:
 
     policy: CapabilityPolicy = field(default_factory=build_mcp_capability_policy)
     boundary_guard: Optional[BoundaryGuard] = None
+    block_guard: Optional[BoundaryGuard] = None
     stripper: CredentialStripper = field(default_factory=CredentialStripper)
     rate_limiter: Any = None
+    write_rate_limiter: Any = None
     rpm: int = _DEFAULT_RATE_LIMIT_RPM
     burst: int = _DEFAULT_RATE_LIMIT_BURST
+    write_rpm: int = _WRITE_RATE_LIMIT_RPM
+    write_burst: int = _WRITE_RATE_LIMIT_BURST
     _fallback_limiter: _PythonTokenBucket = field(init=False, repr=False)
+    _fallback_write_limiter: _PythonTokenBucket = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._fallback_limiter = _PythonTokenBucket(self.rpm, self.burst)
+        self._fallback_write_limiter = _PythonTokenBucket(
+            self.write_rpm, self.write_burst
+        )
         if self.boundary_guard is None:
             # Fail closed: MCP outbound sanitization requires active scanners.
             self.boundary_guard = BoundaryGuard(
                 mode="redact", enabled=True, require_scanners=True
+            )
+        if self.block_guard is None:
+            # Fail closed: MCP note writes block detected secrets instead of
+            # silently modifying user-authored content.
+            self.block_guard = BoundaryGuard(
+                mode="block", enabled=True, require_scanners=True
             )
         if self.rate_limiter is None:
             try:
@@ -509,6 +608,22 @@ class TomMCPSecurityContext:
                 )
             except Exception:
                 self.rate_limiter = self._fallback_limiter
+        if self.write_rate_limiter is None:
+            try:
+                from openjarvis.security.rate_limiter import (
+                    RateLimitConfig,
+                    RateLimiter,
+                )
+
+                self.write_rate_limiter = RateLimiter(
+                    RateLimitConfig(
+                        requests_per_minute=self.write_rpm,
+                        burst_size=self.write_burst,
+                        enabled=True,
+                    )
+                )
+            except Exception:
+                self.write_rate_limiter = self._fallback_write_limiter
 
     def authorize(self, tool_name: str, required_capability: Capability) -> None:
         """Enforce hard-coded allowlist, isolated MCP principal, and rate limit."""
@@ -525,7 +640,14 @@ class TomMCPSecurityContext:
                     f"'{required_capability.value}'."
                 ),
             )
-        allowed, wait_seconds = self._check_rate_limit(f"mcp:{tool_name}")
+        limiter = (
+            self.write_rate_limiter
+            if tool_name == "tom_create_note"
+            else self.rate_limiter
+        )
+        allowed, wait_seconds = self._check_rate_limit(
+            f"mcp:{tool_name}", limiter=limiter
+        )
         if not allowed:
             retry_note = (
                 f" Retry after {wait_seconds:.1f}s."
@@ -537,9 +659,11 @@ class TomMCPSecurityContext:
                 f"Rate limit exceeded for '{tool_name}'.{retry_note}",
             )
 
-    def _check_rate_limit(self, key: str) -> Tuple[bool, Optional[float]]:
+    def _check_rate_limit(
+        self, key: str, *, limiter: Any = None
+    ) -> Tuple[bool, Optional[float]]:
         """Interpret RateLimiter.check() safely; fail closed on anomalies."""
-        limiter = self.rate_limiter
+        limiter = self.rate_limiter if limiter is None else limiter
         check_fn = getattr(limiter, "check", None)
         if callable(check_fn):
             try:
@@ -570,7 +694,7 @@ class TomMCPSecurityContext:
             except Exception:
                 return False, None
             return (result, None) if isinstance(result, bool) else (False, None)
-        return self._fallback_limiter.check(key), None
+        return False, None
 
     def sanitize_text(self, text: str, *, destination: str) -> str:
         """Apply fail-closed BoundaryGuard, CredentialStripper, and path masking."""
@@ -584,6 +708,42 @@ class TomMCPSecurityContext:
             raise TomMCPError("SECURITY_BLOCKED", mask_local_paths(str(exc))) from exc
         stripped = self.stripper.strip(scanned)
         return mask_local_paths(stripped)
+
+    def reject_sensitive_content(self, text: str, *, destination: str) -> None:
+        """Fail closed when credentials, secrets, or PII are detected.
+
+        Never silently modifies user-authored note content; blocks persistence
+        with ``SECURITY_BLOCKED`` without echoing or logging any secret value.
+        """
+        if not text:
+            return
+        if self.block_guard is None:
+            raise TomMCPError("SECURITY_BLOCKED", "Security scanner unavailable.")
+        try:
+            stripped = self.stripper.strip(text)
+        except Exception as exc:
+            raise TomMCPError(
+                "SECURITY_BLOCKED", "Security scanner unavailable."
+            ) from exc
+        if stripped != text:
+            raise TomMCPError(
+                "SECURITY_BLOCKED",
+                "Note content rejected: detected sensitive credentials or secrets.",
+            )
+        try:
+            self.block_guard.scan_outbound(text, destination=destination)
+        except SecurityBlockError as exc:
+            raise TomMCPError(
+                "SECURITY_BLOCKED",
+                (
+                    "Note content rejected: detected sensitive credentials, "
+                    "secrets, or PII."
+                ),
+            ) from exc
+        except Exception as exc:
+            raise TomMCPError(
+                "SECURITY_BLOCKED", "Security scanner unavailable."
+            ) from exc
 
     def sanitize_error_message(self, message: str) -> str:
         """Sanitize error messages so secrets, PII, and home paths never leak."""
@@ -1480,6 +1640,84 @@ def run_tom_list_tasks(
     )
 
 
+def _execute_tom_create_note(
+    *,
+    title: str,
+    content: str,
+    tags: List[str],
+    sec: TomMCPSecurityContext,
+    notes_root: Optional[Path] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
+    """Scan and atomically persist a Markdown note inside ~/.openjarvis/notes/."""
+    from openjarvis.mcp.notes import NoteStorageError, create_markdown_note
+
+    dest = "mcp:tom_create_note"
+    # Fail-closed content scanning BEFORE touching disk or creating dirs.
+    sec.reject_sensitive_content(title, destination=f"{dest}:title")
+    sec.reject_sensitive_content(content, destination=f"{dest}:content")
+    for tag in tags:
+        sec.reject_sensitive_content(tag, destination=f"{dest}:tag")
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise TomMCPError("TIMEOUT", "Note creation cancelled before write.")
+
+    try:
+        created = create_markdown_note(
+            title=title,
+            content=content,
+            tags=tags,
+            notes_root=notes_root,
+            cancel_event=cancel_event,
+        )
+    except NoteStorageError as exc:
+        raise TomMCPError("INTERNAL_ERROR", exc.message) from exc
+    except OSError as exc:
+        raise TomMCPError("INTERNAL_ERROR", "Failed to store note.") from exc
+
+    return {
+        "success": True,
+        "note_id": created.note_id,
+        "title": created.title,
+        "relative_path": created.relative_path,
+        "created_at": created.created_at,
+        "tags": created.tags,
+    }
+
+
+def run_tom_create_note(
+    *,
+    title: str,
+    content: str,
+    tags: Optional[List[str]] = None,
+    ctx: Optional[TomMCPSecurityContext] = None,
+    notes_root: Optional[Path] = None,
+    timeout_seconds: float = NOTES_TIMEOUT_SECONDS,
+) -> Dict[str, Any]:
+    """Authorize, validate, scan, and atomically create a local Markdown note."""
+    sec = ctx or TomMCPSecurityContext()
+    sec.authorize("tom_create_note", Capability.NOTES_WRITE)
+    raw_args: Dict[str, Any] = {
+        "title": title,
+        "content": content,
+        "tags": [] if tags is None else tags,
+    }
+    try:
+        parsed = TomCreateNoteInput.model_validate(raw_args)
+    except ValidationError as exc:
+        raise TomMCPError("VALIDATION_ERROR", _format_validation_error(exc)) from exc
+    return _run_with_timeout(
+        lambda: _execute_tom_create_note(
+            title=parsed.title,
+            content=parsed.content,
+            tags=parsed.tags,
+            sec=sec,
+            notes_root=notes_root,
+        ),
+        timeout_seconds,
+    )
+
+
 def _validate_tom_ask(
     prompt: Any, max_tokens: Any, temperature: Any
 ) -> Tuple[str, int, float]:
@@ -1788,6 +2026,7 @@ def build_tom_mcp_server(
     knowledge_getter: Optional[Callable[[], Any]] = None,
     task_manager_getter: Optional[Callable[[], Any]] = None,
     engine_factory: Optional[Callable[[], Any]] = None,
+    notes_root: Optional[Path] = None,
 ) -> Any:
     """Build the low-level Tom STDIO MCP server with allowlisted tools."""
     from mcp.server.lowlevel.server import Server
@@ -1796,6 +2035,9 @@ def build_tom_mcp_server(
     sec = ctx or TomMCPSecurityContext()
     read_only_annotations = _make_annotations(
         ToolAnnotations, read_only=True, destructive=False, open_world=False
+    )
+    write_annotations = _make_annotations(
+        ToolAnnotations, read_only=False, destructive=False, open_world=False
     )
     ask_annotations = _make_annotations(
         ToolAnnotations, read_only=True, destructive=False, open_world=False
@@ -1847,6 +2089,19 @@ def build_tom_mcp_server(
         ),
         _make_tool_def(
             Tool,
+            name="tom_create_note",
+            description=(
+                "Create a new Markdown note inside Tom's fixed local notes "
+                "directory (~/.openjarvis/notes/). Never overwrites existing "
+                "notes and blocks content containing detected credentials, "
+                "secrets, or PII."
+            ),
+            input_schema=TomCreateNoteInput.model_json_schema(),
+            output_schema=TomCreateNoteOutput.model_json_schema(),
+            annotations=write_annotations,
+        ),
+        _make_tool_def(
+            Tool,
             name="tom_ask",
             description=(
                 "Single-turn query against Tom's local-only model. Cloud fallback "
@@ -1860,19 +2115,26 @@ def build_tom_mcp_server(
 
     ask_semaphore: Optional[asyncio.Semaphore] = None
     read_semaphore: Optional[asyncio.Semaphore] = None
+    write_semaphore: Optional[asyncio.Semaphore] = None
 
-    def _get_semaphores() -> Tuple[asyncio.Semaphore, asyncio.Semaphore]:
-        nonlocal ask_semaphore, read_semaphore
+    def _get_semaphores() -> Tuple[
+        asyncio.Semaphore, asyncio.Semaphore, asyncio.Semaphore
+    ]:
+        nonlocal ask_semaphore, read_semaphore, write_semaphore
         if ask_semaphore is None:
             ask_semaphore = asyncio.Semaphore(MAX_CONCURRENT_ASK)
         if read_semaphore is None:
             read_semaphore = asyncio.Semaphore(MAX_CONCURRENT_READS)
-        return ask_semaphore, read_semaphore
+        if write_semaphore is None:
+            write_semaphore = asyncio.Semaphore(MAX_CONCURRENT_WRITES)
+        return ask_semaphore, read_semaphore, write_semaphore
 
     async def _run_bounded(
         sem: asyncio.Semaphore,
         fn: Callable[[], Dict[str, Any]],
         timeout_seconds: float,
+        *,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Dict[str, Any]:
         deadline = time.monotonic() + timeout_seconds
         try:
@@ -1880,6 +2142,8 @@ def build_tom_mcp_server(
                 sem.acquire(), timeout=max(0.01, deadline - time.monotonic())
             )
         except asyncio.TimeoutError as exc:
+            if cancel_event is not None:
+                cancel_event.set()
             raise TomMCPError(
                 "TIMEOUT",
                 f"Operation exceeded the {timeout_seconds:.1f}s timeout.",
@@ -1905,6 +2169,8 @@ def build_tom_mcp_server(
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                if cancel_event is not None:
+                    cancel_event.set()
                 raise TomMCPError(
                     "TIMEOUT",
                     f"Operation exceeded the {timeout_seconds:.1f}s timeout.",
@@ -1921,10 +2187,16 @@ def build_tom_mcp_server(
                 timeout=remaining,
             )
         except asyncio.TimeoutError as exc:
+            if cancel_event is not None:
+                cancel_event.set()
             raise TomMCPError(
                 "TIMEOUT",
                 f"Operation exceeded the {timeout_seconds:.1f}s timeout.",
             ) from exc
+        except asyncio.CancelledError:
+            if cancel_event is not None:
+                cancel_event.set()
+            raise
         finally:
             if not worker_submitted:
                 _release_once()
@@ -1939,7 +2211,7 @@ def build_tom_mcp_server(
                 sec,
             )
 
-        ask_sem, read_sem = _get_semaphores()
+        ask_sem, read_sem, write_sem = _get_semaphores()
         required_cap = TOOL_CAPABILITIES[name]
         try:
             # Authorize BEFORE rejecting malformed/non-dict arguments so
@@ -2031,6 +2303,29 @@ def build_tom_mcp_server(
                 )
                 return True, TomListTasksOutput.model_validate(raw).model_dump()
 
+            if name == "tom_create_note":
+                try:
+                    parsed_note = TomCreateNoteInput.model_validate(args)
+                except ValidationError as exc:
+                    raise TomMCPError(
+                        "VALIDATION_ERROR", _format_validation_error(exc)
+                    ) from exc
+                cancel_ev = threading.Event()
+                raw = await _run_bounded(
+                    write_sem,
+                    lambda: _execute_tom_create_note(
+                        title=parsed_note.title,
+                        content=parsed_note.content,
+                        tags=parsed_note.tags,
+                        sec=sec,
+                        notes_root=notes_root,
+                        cancel_event=cancel_ev,
+                    ),
+                    NOTES_TIMEOUT_SECONDS,
+                    cancel_event=cancel_ev,
+                )
+                return True, TomCreateNoteOutput.model_validate(raw).model_dump()
+
             if name == "tom_ask":
                 try:
                     parsed_ask = TomAskInput.model_validate(args)
@@ -2068,6 +2363,7 @@ def build_tom_mcp_server(
                 "tom_search_memory": "Memory search failed.",
                 "tom_retrieve_knowledge": "Knowledge retrieval failed.",
                 "tom_list_tasks": "Task listing failed.",
+                "tom_create_note": "Note creation failed.",
                 "tom_ask": "Local inference failed.",
             }.get(name, "Tool execution failed.")
             return False, _error_payload("INTERNAL_ERROR", generic, sec)
