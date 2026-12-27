@@ -228,6 +228,23 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
 
         _logging.getLogger(__name__).debug("desktop command unavailable: %s", _desk_exc)
 
+    for _mod_path, _attr, _cmd_name in (
+        ("openjarvis.cli.environment_cmd", "environment", "environment"),
+        ("openjarvis.cli.navigation_cmd", "navigation", "navigation"),
+        ("openjarvis.cli.proactive_cmd", "proactive", "proactive"),
+    ):
+        try:
+            import importlib as _importlib
+
+            _mod = _importlib.import_module(_mod_path)
+            cli.add_command(getattr(_mod, _attr), _cmd_name)
+        except Exception as _p11_exc:
+            import logging as _logging
+
+            _logging.getLogger(__name__).debug(
+                "%s command unavailable: %s", _cmd_name, _p11_exc
+            )
+
 
 def main() -> None:
     """Entry point registered as ``jarvis`` console script."""
