@@ -35,6 +35,7 @@ class TestCapability:
             "memory:write",
             "knowledge:read",
             "tasks:read",
+            "tasks:write",
             "notes:write",
             "channel:send",
             "tool:invoke",
@@ -323,6 +324,7 @@ class TestMCPPrincipalIsolation:
         assert policy.check(MCP_PRINCIPAL_ID, "memory:read")
         assert policy.check(MCP_PRINCIPAL_ID, "knowledge:read")
         assert policy.check(MCP_PRINCIPAL_ID, "tasks:read")
+        assert policy.check(MCP_PRINCIPAL_ID, "tasks:write")
         assert policy.check(MCP_PRINCIPAL_ID, "notes:write")
         assert policy.check(MCP_PRINCIPAL_ID, "tool:invoke")
         assert not policy.check(MCP_PRINCIPAL_ID, "memory:write")
@@ -335,6 +337,13 @@ class TestMCPPrincipalIsolation:
         assert not policy.check(MCP_PRINCIPAL_ID, "system:admin")
         assert not policy.check(MCP_PRINCIPAL_ID, "unknown:capability")
 
+    def test_mcp_policy_does_not_grant_tasks_write_to_other_principals(self):
+        from openjarvis.security.capabilities import build_mcp_capability_policy
+
+        policy = build_mcp_capability_policy()
+        assert not policy.check("_default", "tasks:write")
+        assert not policy.check("other-agent", "tasks:write")
+
     def test_mcp_principal_is_deny_by_default_even_when_policy_default_allow(self):
         from openjarvis.security.capabilities import (
             MCP_PRINCIPAL_ID,
@@ -346,6 +355,7 @@ class TestMCPPrincipalIsolation:
         assert policy.check(MCP_PRINCIPAL_ID, "memory:read")
         assert policy.check(MCP_PRINCIPAL_ID, "knowledge:read")
         assert policy.check(MCP_PRINCIPAL_ID, "tasks:read")
+        assert policy.check(MCP_PRINCIPAL_ID, "tasks:write")
         assert policy.check(MCP_PRINCIPAL_ID, "notes:write")
         assert policy.check(MCP_PRINCIPAL_ID, "tool:invoke")
         assert not policy.check(MCP_PRINCIPAL_ID, "unknown:capability")
