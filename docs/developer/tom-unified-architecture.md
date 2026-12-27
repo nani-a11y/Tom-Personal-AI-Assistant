@@ -40,8 +40,9 @@ flowchart LR
 - `permission_required` / `permission_denied`
 - `execution_disabled`
 - `invalid_input`
+- `capacity_exhausted`
 - `timeout` / `cancelled`
-- `malformed_result` / `capability_failure`
+- `malformed_result` / `sanitization_failure` / `capability_failure`
 
 Raw tracebacks, secrets, and `/home/...` or `/Users/...` paths are sanitized before returning `UnifiedResponse`.
 
@@ -49,8 +50,12 @@ Raw tracebacks, secrets, and `/home/...` or `/Users/...` paths are sanitized bef
 
 ## 4. Security & Privacy Boundaries
 
-- **Strict bool authorization:** `authorization_granted is True` checked both during routing and again at the execution gate. Non-bool truthy values (e.g. `"true"`) fail closed.
+- **Strict bool authorization & state reconciliation:** `authorization_granted is True` is checked both during routing and again at the execution gate. Non-bool truthy values (e.g. `"true"`) fail closed. Intent-level `requires_authorization` only yields `permission_required` when authorization is absent (`not auth_ok`) and the intent is neither `unknown` nor ambiguous (`needs_clarification=True`). `authorization_granted=True` never bypasses unknown/ambiguous abstentions, capability-level policy checks (`permission_denied`), or independent `execution_disabled` guards.
 - **No fallback bypass:** Abstained or denied sensitive decisions never fall back to execution (`capability_id=None`).
+- **Dynamic registry/router synchronization:** `UnifiedCapabilityRegistry` maintains a monotonic `version` counter incremented on `register_handler()` and `remove()`. The default `TomIntentRouter` refreshes automatically when the version changes, while explicitly injected custom routers retain their original routing policy.
+- **Untrusted `evidence_framed` reconstruction:** Field names never bypass sanitization. Caller-supplied `evidence_framed` strings are always sanitized (`BoundaryGuard` → `CredentialStripper` → path masking → `sanitize_untrusted_content`) and re-wrapped in a single valid `<untrusted_content>` frame.
+- **Dictionary key sanitization & fail-closed outcomes:** Dictionary keys must be scalar primitives (`str`, `int`, `float`, `bool`) and are sanitized alongside values. Key collisions after sanitization or sanitizer exceptions fail closed with `sanitization_failure`, `data={}`, `sanitized=False`, and a generic public error message.
+- **Bounded concurrency & cancellation semantics:** Handler execution uses a non-blocking `threading.BoundedSemaphore(max_workers)` (`DEFAULT_MAX_CONCURRENT_WORKERS = 4`) returning `capacity_exhausted` when full. Permits are released **only** inside the worker's `finally` block after the thread exits, preventing unbounded thread growth when handlers outlive request timeouts. Python cannot forcibly kill a running thread safely; cooperative pre-flight cancellation/deadline checks prevent unstarted handlers from running, and active/consequential security-testing backends remain strictly `EXECUTION_DISABLED`. After polling exits, cancellation is re-checked ahead of deadline expiry (`CANCELLED` → `TIMEOUT` → result) so late completions never yield false `success`.
 - **Voice transcripts:** Treated as untrusted input, sanitized and framed via `BoundaryGuard(mode="redact", enabled=True, require_scanners=True)` + `CredentialStripper` + path masking + `sanitize_untrusted_content`.
 - **Cybersecurity reports:** Remain untrusted, bounded (`2 MiB`, `500` findings), redacted before truncation, and framed in `<untrusted_content>`. Active testing stays `EXECUTION_DISABLED`.
 - **Local-only:** Default registry marks all wired capabilities `local_only=True` with zero cloud fallback.
