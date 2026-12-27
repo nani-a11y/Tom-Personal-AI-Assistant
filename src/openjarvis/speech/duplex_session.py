@@ -1,6 +1,6 @@
-"""Clean-room, PersonaPlex-inspired local voice session controller for Tom.
+"""Tom Voice Intelligence — local interruptible voice session controller.
 
-Architectural inspiration (NOT PersonaPlex-7B execution, NOT copied code):
+Upstream research reference (clean-room; NOT PersonaPlex-7B execution, NOT copied code):
 - Upstream reference: NVIDIA/personaplex @ 5eaf65760b25b076478166b62a7b84c44bb81124
 - Concepts adapted for CPU-only ~8 GB RAM hardware:
   1. Clear turn-taking lifecycle with bounded queues and backpressure.

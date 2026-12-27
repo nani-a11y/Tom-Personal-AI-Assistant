@@ -1,11 +1,20 @@
-# Phase 1B — PersonaPlex-Inspired Local Voice Intelligence for Tom
+# Phase 1B — Tom Voice Intelligence
 
 ## 1. Scope & Clean-Room Disclosure
 
-This document covers Tom's **clean-room, PersonaPlex-inspired** local voice session architecture (`src/openjarvis/speech/duplex_session.py`, `src/openjarvis/cli/voice_session_cmd.py`).
+This document covers **Tom Voice Intelligence**, Tom's modular, local-first voice session architecture (`src/openjarvis/speech/duplex_session.py`, `src/openjarvis/cli/voice_session_cmd.py`).
 
-- **Upstream Reference Studied:** `https://github.com/NVIDIA/personaplex` @ `5eaf65760b25b076478166b62a7b84c44bb81124` (MIT code; gated `nvidia/personaplex-7b-v1` weights under NVIDIA Open Model License Agreement + CC-BY-4.0).
+- **Upstream Research Reference:** `https://github.com/NVIDIA/personaplex` @ `5eaf65760b25b076478166b62a7b84c44bb81124` (MIT code; gated `nvidia/personaplex-7b-v1` weights under NVIDIA Open Model License Agreement + CC-BY-4.0).
 - **Important:** Tom does **not** run PersonaPlex-7B on this CPU-only laptop and does **not** copy upstream source code or weights. This is an interruptible **half-duplex / near-duplex** local orchestrator designed for Tom's actual hardware.
+
+### Benchmark-Driven Modular Model Selection
+
+`LocalVoiceSessionController` is intentionally callback-decoupled (`stt_fn`, `llm_stream_fn`, `tts_fn`, `play_fn`). Existing local engines (**Faster-Whisper** CPU `int8` and **Kokoro TTS**) are treated strictly as **baselines**, not permanently locked final choices:
+
+- **STT alternatives:** Evaluated for transcription accuracy, latency, CPU utilization, and RAM footprint.
+- **TTS alternatives:** Evaluated for speech quality/intelligibility, generation speed, CPU utilization, and RAM footprint.
+- **Reference test hardware:** Dell Latitude 3400, Intel Core i5-8265U, 8 GB RAM (`7.6 GiB` usable), Intel UHD 620, Parrot Security 7.5.
+- **Policy:** Keep existing engines as baselines until reproducible benchmarks on this hardware justify a replacement. Do not claim improvements without measured results, and do not add heavyweight dependencies or cloud services without explicit approval.
 
 ---
 

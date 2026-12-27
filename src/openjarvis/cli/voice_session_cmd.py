@@ -1,4 +1,4 @@
-"""Lazy-loaded CLI commands for Tom's PersonaPlex-inspired local voice session."""
+"""Lazy-loaded CLI commands for Tom Voice Intelligence local voice sessions."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ def _handle_error(exc: Exception) -> None:
 
 @click.group(
     help=(
-        "PersonaPlex-inspired local interruptible voice session "
+        "Tom Voice Intelligence local interruptible voice session "
         "(near-duplex, CPU-friendly)."
     )
 )

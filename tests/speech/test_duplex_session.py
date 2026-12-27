@@ -1,4 +1,4 @@
-"""Deterministic unit and CLI tests for the PersonaPlex-inspired voice session."""
+"""Deterministic unit and CLI tests for Tom Voice Intelligence."""
 
 from __future__ import annotations
 
