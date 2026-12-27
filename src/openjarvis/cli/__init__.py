@@ -219,6 +219,15 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
 
         _logging.getLogger(__name__).debug("vision command unavailable: %s", _vis_exc)
 
+    try:
+        from openjarvis.cli.desktop_cmd import desktop
+
+        cli.add_command(desktop, "desktop")
+    except Exception as _desk_exc:
+        import logging as _logging
+
+        _logging.getLogger(__name__).debug("desktop command unavailable: %s", _desk_exc)
+
 
 def main() -> None:
     """Entry point registered as ``jarvis`` console script."""

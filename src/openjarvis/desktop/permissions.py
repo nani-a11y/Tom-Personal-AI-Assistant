@@ -196,6 +196,17 @@ class DesktopAuthorizationGate:
                     "An authentic HumanInteractiveToken is required."
                 )
 
+    @staticmethod
+    def _redact_parameters_for_store(
+        parameters: Optional[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Redact sensitive plaintext text fields before persisting to ApprovalStore."""
+        params = dict(parameters) if parameters is not None else {}
+        if "text" in params and params["text"] is not None:
+            text_val = str(params["text"])
+            params["text"] = {"_redacted": True, "char_count": len(text_val)}
+        return params
+
     def register_action(
         self,
         request: DesktopActionRequest,
@@ -220,7 +231,7 @@ class DesktopAuthorizationGate:
             description = request.description or f"Desktop action '{act_type_str}' on target '{target_clean}'"
             payload = {
                 "target": target_clean,
-                "parameters": dict(request.parameters),
+                "parameters": self._redact_parameters_for_store(request.parameters),
                 "fingerprint": fp,
                 "is_sensitive": request.is_sensitive,
                 "is_destructive": request.is_destructive,
@@ -368,10 +379,11 @@ class DesktopAuthorizationGate:
                         logger.warning(msg)
                         raise DesktopParameterTamperingError(msg)
 
-                    # Payload parameter equality check
+                    # Payload parameter equality check (redacted text fields compared safely)
                     if isinstance(act.payload, dict):
                         stored_params = act.payload.get("parameters")
-                        if stored_params is not None and stored_params != (request.parameters or {}):
+                        expected_params = self._redact_parameters_for_store(request.parameters)
+                        if stored_params is not None and stored_params != expected_params:
                             msg = "Parameter tampering detected: request parameters differ from registered action payload."
                             logger.warning(msg)
                             raise DesktopParameterTamperingError(msg)
