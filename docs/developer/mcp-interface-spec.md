@@ -10,14 +10,21 @@
 
 1. **Isolated Principal (`"mcp"`):**
    - `CapabilityPolicy(default_deny=True)` with explicit isolation from `"_default"`.
-   - **Granted:** `memory:read`, `knowledge:read`, `tasks:read`, `notes:write`, `tool:invoke`.
+   - **Granted:** `memory:read`, `knowledge:read`, `tasks:read`, `tasks:write`, `notes:write`, `tool:invoke`.
    - **Explicitly Denied:** `file:read`, `file:write`, `network:fetch`, `code:execute`, `memory:write`, `channel:send`, `schedule:create`, `system:admin`.
-2. **Explicit Allowlist:** Phase 8.2 exposes six tools via `TOOL_CAPABILITIES`: `tom_status`, `tom_search_memory`, `tom_retrieve_knowledge`, `tom_list_tasks`, `tom_create_note`, and `tom_ask`. Task creation (`tom_create_task`) and task execution remain **deferred**.
+2. **Explicit Allowlist:** Phase 8.3 exposes seven tools via `TOOL_CAPABILITIES`: `tom_status`, `tom_search_memory`, `tom_retrieve_knowledge`, `tom_list_tasks`, `tom_create_note`, `tom_create_task`, and `tom_ask`. Task execution, scheduling, editing, and deletion remain unsupported.
    - *`tom_create_note` contract (`notes:write`, `5.0s` timeout, `5` req/min / burst `2`, `MAX_CONCURRENT_WRITES=1`):*
      - **Inputs (`extra="forbid"`, strict UTF-8):** `title` (`1..160` chars, single-line, no control chars), `content` (`1..20,000` chars, `<= 80,000` UTF-8 bytes, no prohibited control chars), optional `tags` (`0..10` strings, each `1..40` chars, deduplicated). No caller-controlled path, directory, or filename is accepted.
      - **Outputs:** Allowlisted metadata only: `success: true`, `note_id`, `title`, `relative_path` (relative to `~/.openjarvis/notes/`), `created_at` (ISO-8601 UTC), `tags`.
      - **Storage security:** Fixed root `~/.openjarvis/notes/` traversed via `dir_fd` + `O_NOFOLLOW` (symlinked base/parent/root rejected), exclusive atomic creation (`O_CREAT | O_EXCL`, never overwrites), restrictive modes (`0700` dir, `0600` file), `fsync` + cleanup on write failure, YAML-safe JSON-escaped frontmatter.
      - **Content security:** `CredentialStripper` + `BoundaryGuard(mode="block", require_scanners=True)` block detected secrets/PII or scanner failures with `SECURITY_BLOCKED` before touching disk (user content is never silently modified).
+   - *`tom_create_task` contract (`tasks:write`, `5.0s` timeout, shared write limiter `5` req/min / burst `2`, `MAX_CONCURRENT_WRITES=1`):*
+     - **Inputs (`extra="forbid"`, strict UTF-8):** `title` (`1..160` chars, single-line, no control chars), optional `description` (`0..4,000` chars, `<= 16,000` UTF-8 bytes), `priority` (`low` | `normal` | `high`, default `normal`), optional `due_date` (`YYYY-MM-DD` calendar date only — never an execution timestamp), optional `tags` (`0..10` strings, `1..40` chars each, deduplicated). No shell commands, cron schedules, tool names, paths, or status fields accepted.
+     - **Outputs:** Allowlisted metadata only: `success: true`, `task_id` (`ptask_<12hex>`), `title`, `priority`, `due_date`, `tags`, `status: "open"`, `created_at` (ISO-8601 UTC).
+     - **Storage isolation:** Stored in a dedicated SQLite database `~/.openjarvis/personal_tasks.db` (`0600` file, `0700` dir, symlinks rejected, parameterized transactional SQL with rollback on error). Completely separate from `scheduler.db`; `TaskScheduler` and `TomTaskExecutor` never poll, claim, or execute personal tasks.
+     - **Discovery & read-only behavior:** Visible via `tom_list_tasks` (read-only `mode=ro` + `PRAGMA query_only=ON`, returns empty when DB is absent with zero filesystem side effects).
+     - **Content security:** `CredentialStripper` + `BoundaryGuard(mode="block", require_scanners=True)` scan `title`, `description`, and every `tag` before touching disk (never silently modified).
+   - *Distribution note:* The separately submitted Agensi v1.0 skill package documents the initial 3-tool release and remains unchanged.
 3. **Output & Error Boundary:** All responses and error messages pass through fail-closed `BoundaryGuard` (`mode="redact"` or `"block"`, `require_scanners=True`) and `CredentialStripper`. No raw tracebacks or sensitive local home paths are returned.
 
 ---

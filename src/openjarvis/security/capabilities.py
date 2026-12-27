@@ -24,6 +24,7 @@ class Capability(str, Enum):
     MEMORY_WRITE = "memory:write"
     KNOWLEDGE_READ = "knowledge:read"
     TASKS_READ = "tasks:read"
+    TASKS_WRITE = "tasks:write"
     NOTES_WRITE = "notes:write"
     CHANNEL_SEND = "channel:send"
     TOOL_INVOKE = "tool:invoke"
@@ -358,6 +359,7 @@ MCP_DEFAULT_GRANTS = (
     Capability.MEMORY_READ.value,
     Capability.KNOWLEDGE_READ.value,
     Capability.TASKS_READ.value,
+    Capability.TASKS_WRITE.value,
     Capability.NOTES_WRITE.value,
     Capability.TOOL_INVOKE.value,
 )
@@ -376,9 +378,10 @@ MCP_EXPLICIT_DENIES = (
 def configure_mcp_principal(policy: CapabilityPolicy) -> None:
     """Register the isolated ``mcp`` principal on *policy*.
 
-    Grants only the minimum read-only/invocation capabilities required by the
-    initial external MCP tools and explicitly denies all mutating, shell,
-    filesystem, network, and administrative capabilities so ``mcp`` can never
+    Grants only the minimum capabilities required by the allowlisted external
+    MCP tools (including isolated ``notes:write`` and ``tasks:write``) and
+    explicitly denies shell, arbitrary filesystem, network, memory-write,
+    channel, scheduling, and administrative capabilities so ``mcp`` can never
     inherit ``_default`` grants.
     """
     for cap in MCP_EXPLICIT_DENIES:
