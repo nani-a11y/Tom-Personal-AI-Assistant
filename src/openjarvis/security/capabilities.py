@@ -22,6 +22,8 @@ class Capability(str, Enum):
     CODE_EXECUTE = "code:execute"
     MEMORY_READ = "memory:read"
     MEMORY_WRITE = "memory:write"
+    KNOWLEDGE_READ = "knowledge:read"
+    TASKS_READ = "tasks:read"
     CHANNEL_SEND = "channel:send"
     TOOL_INVOKE = "tool:invoke"
     SCHEDULE_CREATE = "schedule:create"
@@ -353,6 +355,8 @@ def canonical_tool_capabilities(tool: Any) -> List[str]:
 MCP_PRINCIPAL_ID = "mcp"
 MCP_DEFAULT_GRANTS = (
     Capability.MEMORY_READ.value,
+    Capability.KNOWLEDGE_READ.value,
+    Capability.TASKS_READ.value,
     Capability.TOOL_INVOKE.value,
 )
 MCP_EXPLICIT_DENIES = (

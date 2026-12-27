@@ -1,11 +1,13 @@
 # Tom Local MCP Server Guide
 
 ## What Tom MCP Integration Does
-Tom's standalone **local STDIO MCP server** lets MCP-compatible external AI clients (such as Claude Desktop, Claude Code, Cursor, Codex CLI, or Antigravity) discover and invoke **exactly three** approved capabilities inside Tom Personal AI Assistant:
+Tom's standalone **local STDIO MCP server** lets MCP-compatible external AI clients (such as Claude Desktop, Claude Code, Cursor, Codex CLI, or Antigravity) discover and invoke **five** approved capabilities inside Tom Personal AI Assistant:
 
 1. `tom_status` — Read-only operational status (works even when Ollama or `jarvis serve` is offline).
 2. `tom_search_memory` — Read-only search over `TomMemory`, sanitized and wrapped as untrusted data.
-3. `tom_ask` — Single-turn query against Tom's local-only model (`ollama`, cloud fallback and tool execution disabled).
+3. `tom_retrieve_knowledge` — Read-only offline BM25 search over `KnowledgeStore` (`embedder=None`), allowlisted provenance, sanitized and wrapped as untrusted data.
+4. `tom_list_tasks` — Read-only listing of user tasks from `TomTaskManager` (cron/scheduler jobs excluded), allowlisted fields, sanitized and wrapped as untrusted data.
+5. `tom_ask` — Single-turn query against Tom's local-only model (`ollama`, cloud fallback and tool execution disabled).
 
 This is an **integration interface**, not a replacement runtime, not a new agent, and completely independent of any external marketplace.
 
@@ -75,9 +77,13 @@ Configure your local MCP-compatible client to launch the server using your Tom v
 | :--- | :--- | :---: | :--- |
 | `tom_status` | `tool:invoke` | `5.0s` | `include_doctor: bool = false` |
 | `tom_search_memory` | `memory:read` | `5.0s` | `query` (1–512 chars), `top_k` (1–10, default `5`), `category` (`user_profile` \| `project` \| `episodic` \| `active_context` \| `null`) |
+| `tom_retrieve_knowledge` | `knowledge:read` | `5.0s` | `query` (1–512 chars), `top_k` (1–10, default `5`), optional `source`, `doc_type`, `author`, `since`, `until` |
+| `tom_list_tasks` | `tasks:read` | `5.0s` | `include_completed: bool = false`, optional `priority` (`high` \| `medium` \| `low`), `limit` (1–25, default `10`) |
 | `tom_ask` | `tool:invoke` | `30.0s` | `prompt` (1–4096 chars), `max_tokens` (16–512, default `256`), `temperature` (0.0–1.0, default `0.3`) |
 
-All other capabilities—including shell execution, filesystem read/write, memory writes, network fetching, message sending, scheduling, `tom_retrieve_knowledge`, and `tom_create_note`—are **excluded** at both registration and invocation time.
+All mutating and privileged capabilities—including shell execution, filesystem read/write, memory writes, network fetching, message sending, scheduling, `tom_create_note` (planned Phase 8.2 design: Markdown under `~/.openjarvis/notes/` behind explicit write opt-in), and `tom_create_task`—are **excluded** at both registration and invocation time.
+
+> **Note:** The separately submitted Agensi v1.0 skill package documents the initial 3-tool release and remains unchanged.
 
 ---
 

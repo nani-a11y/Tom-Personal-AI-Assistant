@@ -164,11 +164,15 @@ class TestTomAgensiSkillPackage:
         security_text = (SKILL_DIR / "SECURITY.md").read_text(encoding="utf-8")
         combined = f"{skill_text}\n{security_text}"
 
-        # Strictly the 3 approved tom_* tools appear (ignoring source="tom_memory" tag).
+        # Pinned to the shipped v1.0 Agensi skill package contract so Phase 8.1+
+        # server additions do not break or mutate the submitted v1.0 artifact.
+        v1_shipped_tools = {"tom_status", "tom_search_memory", "tom_ask"}
+        v1_shipped_grants = ("memory:read", "tool:invoke")
         documented_tom_tools = set(re.findall(r"\btom_[a-z0-9_]+\b", combined)) - {
             "tom_memory"
         }
-        assert documented_tom_tools == set(TOM_MCP_ALLOWED_TOOLS)
+        assert documented_tom_tools == v1_shipped_tools
+        assert v1_shipped_tools.issubset(TOM_MCP_ALLOWED_TOOLS)
 
         # Constants match the actual runtime server and security policy.
         assert TOM_MCP_SERVER_NAME in skill_text
@@ -184,7 +188,8 @@ class TestTomAgensiSkillPackage:
         assert f"burst `{_DEFAULT_RATE_LIMIT_BURST}`" in skill_text
         for cat in VALID_MEMORY_CATEGORIES:
             assert f'"{cat}"' in skill_text
-        for cap in MCP_DEFAULT_GRANTS:
+        for cap in v1_shipped_grants:
+            assert cap in MCP_DEFAULT_GRANTS
             assert f"`{cap}`" in security_text
         for cap in MCP_EXPLICIT_DENIES:
             assert f"`{cap}`" in security_text

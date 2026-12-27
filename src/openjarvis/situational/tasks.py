@@ -57,6 +57,22 @@ class TaskItem:
         }
 
 
+def is_user_task_item(item: TaskItem) -> bool:
+    """Return True only when *item* is a user task, not a cron/scheduler job.
+
+    Classification rule (backward-compatible and fail-closed):
+    - If ``metadata["kind"]`` is explicitly present, require ``kind == "task"``.
+    - For legacy records created before ``kind`` existed, require the
+      ``TomTaskManager`` ID prefix (``task_``) **and** ``schedule_type == "once"``.
+      Any ``cron`` or ``interval`` job is excluded.
+    """
+    meta = item.metadata if isinstance(item.metadata, dict) else {}
+    kind = meta.get("kind")
+    if kind is not None:
+        return kind == "task"
+    return item.id.startswith("task_") and item.schedule_type == "once"
+
+
 class TomTaskManager:
     """Manager for Tom's tasks, deadlines, and schedule awareness."""
 
@@ -82,7 +98,8 @@ class TomTaskManager:
     ) -> str:
         """Create and persist a task in SchedulerStore."""
         task_id = f"task_{uuid.uuid4().hex[:8]}"
-        meta = metadata or {}
+        meta = dict(metadata) if metadata else {}
+        meta.setdefault("kind", "task")
         prio = priority.lower() if priority.lower() in ("high", "medium", "low") else "medium"
         meta["priority"] = prio
 
@@ -113,7 +130,13 @@ class TomTaskManager:
         logger.debug("Created task %s with priority %s", task_id, prio)
         return task_id
 
-    def list_tasks(self, status: Optional[str] = None, include_completed: bool = False) -> List[TaskItem]:
+    def list_tasks(
+        self,
+        status: Optional[str] = None,
+        include_completed: bool = False,
+        *,
+        user_tasks_only: bool = False,
+    ) -> List[TaskItem]:
         """List tasks, calculating deadline and overdue status relative to now."""
         raw_tasks = self._store.list_tasks(status=status)
         now = datetime.now().astimezone()
@@ -167,6 +190,8 @@ class TomTaskManager:
 
         # Sort: overdue first, then by priority (high > medium > low), then by deadline
         prio_order = {"high": 0, "medium": 1, "low": 2}
+        if user_tasks_only:
+            items = [t for t in items if is_user_task_item(t)]
         items.sort(key=lambda t: (not t.is_overdue, prio_order.get(t.priority, 1)))
         return items
 
