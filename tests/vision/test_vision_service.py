@@ -250,3 +250,22 @@ class TestLocalVisionServiceOperations:
         svc = LocalVisionService(engine=_MockVisionEngine(), file_interface=fi)
         with pytest.raises(Exception):
             svc.describe_image(root / ".." / "secret.png")
+
+    def test_importing_vision_and_desktop_has_no_circular_import(self):
+        import subprocess
+        import sys
+
+        code = (
+            "import openjarvis.vision, sys; "
+            "assert 'openjarvis.orchestration' not in sys.modules, "
+            "'openjarvis.vision must not eagerly import orchestration'; "
+            "from openjarvis.desktop.service import print_tom_status, stop_tom_daemon; "
+            "print('ok')"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+        assert "ok" in proc.stdout

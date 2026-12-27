@@ -33,10 +33,6 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from openjarvis.automation.permissions import HumanInteractiveToken, PermissionManager
 from openjarvis.engine._stubs import InferenceEngine
-from openjarvis.orchestration.agents.vision_agent import (
-    TomVisionAgent,
-    is_multimodal_capability,
-)
 from openjarvis.security.boundary import BoundaryGuard
 from openjarvis.security.credential_stripper import CredentialStripper
 from openjarvis.security.prompt_guard import wrap_untrusted_content
@@ -286,6 +282,10 @@ class LocalVisionService:
         try:
             import httpx
 
+            from openjarvis.orchestration.agents.vision_agent import (
+                is_multimodal_capability,
+            )
+
             with httpx.Client(timeout=2.0, trust_env=False) as client:
                 resp = client.get(f"{safe_host}/api/tags")
                 if resp.status_code == 200:
@@ -356,6 +356,8 @@ class LocalVisionService:
                 )
 
             engine, owns_engine = self._get_engine()
+            from openjarvis.orchestration.agents.vision_agent import TomVisionAgent
+
             agent = TomVisionAgent(
                 engine=engine,
                 model=self.model,
