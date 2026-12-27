@@ -13,8 +13,12 @@ Security invariants:
   only via ``secure_create()``.
 - All SQL statements are parameterized and transactional (explicit rollback
   on error).
-- Server controls ``id`` (``ptask_<12hex>``), ``status`` (``"open"``),
-  ``source`` (``"mcp"``), and ``created_at`` (ISO-8601 UTC).
+- Server controls ``id`` (``ptask_<12hex>``), ``status`` (``"open"`` or
+  ``"completed"``), ``source`` (``"mcp"``), ``created_at`` (ISO-8601 UTC), and
+  ``completed_at`` (server-generated ISO-8601 UTC on ``open -> completed``).
+- Schema migration from legacy v1 (``CHECK (status = 'open')``, no
+  ``completed_at``) runs transactionally inside ``BEGIN IMMEDIATE`` in write
+  mode only; read-only mode never migrates or creates files.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from pathlib import Path
 from typing import List, Optional, Union
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+PERSONAL_TASK_ID_RE = re.compile(r"^ptask_[0-9a-f]{12}$")
 
 MAX_PERSONAL_TASK_TITLE_CHARS = 160
 MAX_PERSONAL_TASK_DESC_CHARS = 4_000
@@ -38,6 +43,9 @@ MAX_PERSONAL_TASK_TAGS = 10
 MAX_PERSONAL_TASK_TAG_CHARS = 40
 
 VALID_PERSONAL_TASK_PRIORITIES = frozenset({"low", "normal", "high"})
+VALID_PERSONAL_TASK_STATUSES = frozenset({"open", "completed"})
+
+_SQLITE_BUSY_TIMEOUT_MS = 5_000
 
 _CREATE_TABLE_SQL = """\
 CREATE TABLE IF NOT EXISTS personal_tasks (
@@ -48,9 +56,27 @@ CREATE TABLE IF NOT EXISTS personal_tasks (
         CHECK (priority IN ('low', 'normal', 'high')),
     due_date TEXT,
     tags_json TEXT NOT NULL DEFAULT '[]',
-    status TEXT NOT NULL DEFAULT 'open' CHECK (status = 'open'),
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'completed')),
     source TEXT NOT NULL DEFAULT 'mcp',
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+)
+"""
+_CREATE_MIGRATION_TABLE_SQL = """\
+CREATE TABLE personal_tasks_new (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    priority TEXT NOT NULL DEFAULT 'normal'
+        CHECK (priority IN ('low', 'normal', 'high')),
+    due_date TEXT,
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'completed')),
+    source TEXT NOT NULL DEFAULT 'mcp',
+    created_at TEXT NOT NULL,
+    completed_at TEXT
 )
 """
 _CREATE_CREATED_IDX_SQL = """\
@@ -60,6 +86,10 @@ CREATE INDEX IF NOT EXISTS idx_personal_tasks_created_at
 _CREATE_PRIORITY_IDX_SQL = """\
 CREATE INDEX IF NOT EXISTS idx_personal_tasks_priority
     ON personal_tasks (priority)
+"""
+_CREATE_STATUS_IDX_SQL = """\
+CREATE INDEX IF NOT EXISTS idx_personal_tasks_status
+    ON personal_tasks (status)
 """
 
 
@@ -75,6 +105,17 @@ class PersonalTask:
     tags: List[str]
     status: str
     created_at: str
+    completed_at: Optional[str] = None
+
+
+@dataclass(frozen=True, slots=True)
+class PersonalTaskCompletion:
+    """Result of an idempotent ``open -> completed`` personal task transition."""
+
+    task_id: str
+    status: str
+    completed_at: str
+    already_completed: bool
 
 
 class PersonalTaskStore:
@@ -120,16 +161,113 @@ class PersonalTaskStore:
                 raise OSError("Symlinked personal task database path rejected.")
             secure_create(path_obj, mode=0o600)
 
-        self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        self._conn = sqlite3.connect(
+            self._db_path, timeout=5.0, check_same_thread=False
+        )
         try:
             self._conn.row_factory = sqlite3.Row
-            self._conn.execute(_CREATE_TABLE_SQL)
-            self._conn.execute(_CREATE_CREATED_IDX_SQL)
-            self._conn.execute(_CREATE_PRIORITY_IDX_SQL)
-            self._conn.commit()
+            self._conn.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS};")
+            self._migrate_schema_if_needed()
         except Exception:
             self.close()
             raise
+
+    def _migrate_schema_if_needed(self) -> None:
+        """Create or safely upgrade ``personal_tasks`` inside BEGIN IMMEDIATE.
+
+        Preserves every existing record, ID, constraint, and index. Fails
+        closed via rollback on any error without replacing or truncating the
+        database. Never called in read-only mode.
+        """
+        try:
+            self._conn.execute("BEGIN IMMEDIATE")
+            table_row = self._conn.execute(
+                "SELECT sql FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'personal_tasks'"
+            ).fetchone()
+            if table_row is None:
+                self._conn.execute(_CREATE_TABLE_SQL)
+                self._conn.execute(_CREATE_CREATED_IDX_SQL)
+                self._conn.execute(_CREATE_PRIORITY_IDX_SQL)
+                self._conn.execute(_CREATE_STATUS_IDX_SQL)
+                self._conn.commit()
+                return
+
+            table_sql = str(table_row["sql"] or "")
+            cols = {
+                str(r["name"])
+                for r in self._conn.execute("PRAGMA table_info(personal_tasks)")
+            }
+            has_completed_at = "completed_at" in cols
+            allows_completed = "'completed'" in table_sql.lower()
+
+            if not (has_completed_at and allows_completed):
+                required_cols = {
+                    "id",
+                    "title",
+                    "description",
+                    "priority",
+                    "due_date",
+                    "tags_json",
+                    "status",
+                    "source",
+                    "created_at",
+                }
+                if not required_cols.issubset(cols):
+                    raise sqlite3.DatabaseError(
+                        "Unsupported personal_tasks schema; cannot migrate safely."
+                    )
+                old_count_row = self._conn.execute(
+                    "SELECT COUNT(*) FROM personal_tasks"
+                ).fetchone()
+                old_count = int(old_count_row[0])
+                self._conn.execute("DROP TABLE IF EXISTS personal_tasks_new")
+                self._conn.execute(_CREATE_MIGRATION_TABLE_SQL)
+                completed_expr = "completed_at" if has_completed_at else "NULL"
+                self._conn.execute(
+                    f"""
+                    INSERT INTO personal_tasks_new (
+                        id, title, description, priority, due_date,
+                        tags_json, status, source, created_at, completed_at
+                    )
+                    SELECT
+                        id, title, description, priority, due_date,
+                        tags_json, status, source, created_at, {completed_expr}
+                    FROM personal_tasks
+                    """
+                )
+                new_count = int(
+                    self._conn.execute(
+                        "SELECT COUNT(*) FROM personal_tasks_new"
+                    ).fetchone()[0]
+                )
+                if new_count != old_count:
+                    raise sqlite3.DatabaseError(
+                        "Migration row-count verification failed."
+                    )
+                self._conn.execute("DROP TABLE personal_tasks")
+                self._conn.execute(
+                    "ALTER TABLE personal_tasks_new RENAME TO personal_tasks"
+                )
+
+            self._conn.execute(_CREATE_CREATED_IDX_SQL)
+            self._conn.execute(_CREATE_PRIORITY_IDX_SQL)
+            self._conn.execute(_CREATE_STATUS_IDX_SQL)
+            self._conn.commit()
+        except Exception:
+            try:
+                self._conn.rollback()
+            except Exception:
+                pass
+            raise
+
+    def _has_completed_at_column(self) -> bool:
+        """Check whether ``completed_at`` exists without mutating the DB."""
+        cols = {
+            str(r["name"])
+            for r in self._conn.execute("PRAGMA table_info(personal_tasks)")
+        }
+        return "completed_at" in cols
 
     def __enter__(self) -> "PersonalTaskStore":
         return self
@@ -175,8 +313,8 @@ class PersonalTaskStore:
                 """
                 INSERT INTO personal_tasks (
                     id, title, description, priority, due_date,
-                    tags_json, status, source, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'open', 'mcp', ?)
+                    tags_json, status, source, created_at, completed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'open', 'mcp', ?, NULL)
                 """,
                 (
                     task_id,
@@ -207,36 +345,117 @@ class PersonalTaskStore:
             created_at=created_at,
         )
 
+    def complete_task(
+        self,
+        *,
+        task_id: str,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> PersonalTaskCompletion:
+        """Atomically transition an ``open`` personal task to ``completed``.
+
+        Idempotent for already-completed tasks (preserves original
+        ``completed_at``). Raises ``KeyError`` if the task ID does not exist.
+        """
+        if self._read_only:
+            raise sqlite3.OperationalError("Cannot write to a read-only task store.")
+        if not isinstance(task_id, str) or not PERSONAL_TASK_ID_RE.fullmatch(task_id):
+            raise ValueError(f"Invalid personal task ID format: {task_id!r}")
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("Task completion cancelled before write.")
+
+        try:
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Task completion cancelled before write.")
+            self._conn.execute("BEGIN IMMEDIATE")
+            row = self._conn.execute(
+                "SELECT id, status, completed_at FROM personal_tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            if row is None:
+                self._conn.rollback()
+                raise KeyError("Personal task not found.")
+
+            current_status = str(row["status"])
+            if current_status == "completed":
+                existing_ts = (
+                    str(row["completed_at"]) if row["completed_at"] is not None else ""
+                )
+                self._conn.commit()
+                return PersonalTaskCompletion(
+                    task_id=task_id,
+                    status="completed",
+                    completed_at=existing_ts,
+                    already_completed=True,
+                )
+            if current_status != "open":
+                self._conn.rollback()
+                raise sqlite3.IntegrityError(
+                    f"Unsupported task status transition from {current_status!r}."
+                )
+            if cancel_event is not None and cancel_event.is_set():
+                self._conn.rollback()
+                raise RuntimeError("Task completion cancelled before write.")
+
+            completed_at = datetime.now(timezone.utc).isoformat()
+            cur = self._conn.execute(
+                """
+                UPDATE personal_tasks
+                SET status = 'completed', completed_at = ?
+                WHERE id = ? AND status = 'open'
+                """,
+                (completed_at, task_id),
+            )
+            if cur.rowcount != 1:
+                self._conn.rollback()
+                raise sqlite3.IntegrityError("Concurrent task completion conflict.")
+            self._conn.commit()
+        except Exception:
+            try:
+                if self._conn.in_transaction:
+                    self._conn.rollback()
+            except Exception:
+                pass
+            raise
+
+        return PersonalTaskCompletion(
+            task_id=task_id,
+            status="completed",
+            completed_at=completed_at,
+            already_completed=False,
+        )
+
     def list_tasks(
         self,
         *,
+        include_completed: bool = False,
         priority: Optional[str] = None,
         limit: int = 25,
     ) -> List[PersonalTask]:
         """Return personal tasks ordered newest-first using parameterized SQL."""
+        has_completed_at = self._has_completed_at_column()
+        completed_col = "completed_at" if has_completed_at else "NULL AS completed_at"
+
+        clauses: List[str] = []
+        params: List[object] = []
+        if not include_completed:
+            clauses.append("status = 'open'")
         if priority is not None:
-            rows = self._conn.execute(
-                """
-                SELECT id, title, description, priority, due_date,
-                       tags_json, status, created_at
-                FROM personal_tasks
-                WHERE priority = ?
-                ORDER BY created_at DESC
-                LIMIT ?
-                """,
-                (priority, int(limit)),
-            ).fetchall()
-        else:
-            rows = self._conn.execute(
-                """
-                SELECT id, title, description, priority, due_date,
-                       tags_json, status, created_at
-                FROM personal_tasks
-                ORDER BY created_at DESC
-                LIMIT ?
-                """,
-                (int(limit),),
-            ).fetchall()
+            clauses.append("priority = ?")
+            params.append(priority)
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(int(limit))
+
+        rows = self._conn.execute(
+            f"""
+            SELECT id, title, description, priority, due_date,
+                   tags_json, status, created_at, {completed_col}
+            FROM personal_tasks
+            {where_sql}
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            tuple(params),
+        ).fetchall()
 
         results: List[PersonalTask] = []
         for row in rows:
@@ -261,6 +480,11 @@ class PersonalTaskStore:
                     tags=tags_list,
                     status=str(row["status"]),
                     created_at=str(row["created_at"]),
+                    completed_at=(
+                        str(row["completed_at"])
+                        if row["completed_at"] is not None
+                        else None
+                    ),
                 )
             )
         return results
@@ -279,7 +503,10 @@ __all__ = [
     "MAX_PERSONAL_TASK_TAGS",
     "MAX_PERSONAL_TASK_TAG_CHARS",
     "MAX_PERSONAL_TASK_TITLE_CHARS",
+    "PERSONAL_TASK_ID_RE",
     "PersonalTask",
+    "PersonalTaskCompletion",
     "PersonalTaskStore",
     "VALID_PERSONAL_TASK_PRIORITIES",
+    "VALID_PERSONAL_TASK_STATUSES",
 ]

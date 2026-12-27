@@ -1,6 +1,6 @@
 """Standalone local STDIO MCP server for Tom Personal AI Assistant.
 
-Exposes an explicit, hard-coded allowlist of seven capabilities to local
+Exposes an explicit, hard-coded allowlist of eight capabilities to local
 MCP-compatible clients without exposing Tom's internal tool registry:
 
 - ``tom_status``: Read-only operational status (works offline).
@@ -9,6 +9,7 @@ MCP-compatible clients without exposing Tom's internal tool registry:
 - ``tom_list_tasks``: Read-only listing of user and personal tasks.
 - ``tom_create_note``: Scoped Markdown note creation under ``~/.openjarvis/notes/``.
 - ``tom_create_task``: Isolated non-executable personal task creation.
+- ``tom_complete_task``: Idempotent ``open -> completed`` personal task transition.
 - ``tom_ask``: Controlled local-only LLM invocation (no cloud fallback, no tools).
 
 Every invocation runs under the isolated ``mcp`` capability principal
@@ -69,9 +70,12 @@ TOOL_CAPABILITIES: Dict[str, Capability] = {
     "tom_list_tasks": Capability.TASKS_READ,
     "tom_create_note": Capability.NOTES_WRITE,
     "tom_create_task": Capability.TASKS_WRITE,
+    "tom_complete_task": Capability.TASKS_WRITE,
     "tom_ask": Capability.TOOL_INVOKE,
 }
-_WRITE_RATE_LIMITED_TOOLS = frozenset({"tom_create_note", "tom_create_task"})
+_WRITE_RATE_LIMITED_TOOLS = frozenset(
+    {"tom_create_note", "tom_create_task", "tom_complete_task"}
+)
 TOM_MCP_ALLOWED_TOOLS = frozenset(TOOL_CAPABILITIES.keys())
 TOM_MCP_SERVER_NAME = "tom-personal-ai-assistant"
 
@@ -92,6 +96,7 @@ MAX_PERSONAL_TASK_DESC_BYTES = 16_000
 MAX_PERSONAL_TASK_TAGS = 10
 MAX_PERSONAL_TASK_TAG_CHARS = 40
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_PERSONAL_TASK_ID_RE = re.compile(r"^ptask_[0-9a-f]{12}$")
 MAX_NOTE_TITLE_CHARS = 160
 MAX_NOTE_CONTENT_CHARS = 20_000
 MAX_NOTE_CONTENT_BYTES = 80_000
@@ -555,6 +560,27 @@ class TomCreateTaskOutput(BaseModel):
     tags: List[str]
     status: Literal["open"]
     created_at: str
+
+
+class TomCompleteTaskInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: StrictStr = Field(min_length=18, max_length=18)
+
+    @field_validator("task_id")
+    @classmethod
+    def _validate_task_id(cls, value: str) -> str:
+        if not _PERSONAL_TASK_ID_RE.fullmatch(value):
+            raise ValueError("task_id must match format 'ptask_<12 lowercase hex>'.")
+        return value
+
+
+class TomCompleteTaskOutput(BaseModel):
+    success: Literal[True]
+    task_id: str
+    status: Literal["completed"]
+    completed_at: str
+    already_completed: bool
 
 
 class TokenUsage(BaseModel):
@@ -1727,6 +1753,7 @@ def _execute_tom_list_tasks(
                 ptask_filter = "normal" if priority == "medium" else priority
                 try:
                     p_items = personal_store.list_tasks(
+                        include_completed=include_completed,
                         priority=ptask_filter,
                         limit=limit - len(tasks),
                     )
@@ -1745,20 +1772,23 @@ def _execute_tom_list_tasks(
                     )
                     due_str = p.due_date
                     is_overdue = False
-                    due_rel = "No deadline"
-                    if due_str:
-                        try:
-                            due_dt = date.fromisoformat(due_str)
-                            is_overdue = due_dt < today
-                            delta = (due_dt - today).days
-                            if delta == 0:
-                                due_rel = "Due today"
-                            elif delta > 0:
-                                due_rel = f"Due in {delta}d"
-                            else:
-                                due_rel = f"Overdue by {abs(delta)}d"
-                        except ValueError:
-                            due_rel = due_str
+                    if str(p.status) == "completed":
+                        due_rel = "Completed"
+                    else:
+                        due_rel = "No deadline"
+                        if due_str:
+                            try:
+                                due_dt = date.fromisoformat(due_str)
+                                is_overdue = due_dt < today
+                                delta = (due_dt - today).days
+                                if delta == 0:
+                                    due_rel = "Due today"
+                                elif delta > 0:
+                                    due_rel = f"Due in {delta}d"
+                                else:
+                                    due_rel = f"Overdue by {abs(delta)}d"
+                            except ValueError:
+                                due_rel = due_str
                     tasks.append(
                         {
                             "id": sec.sanitize_text(str(p.id), destination=dest),
@@ -1949,6 +1979,104 @@ def run_tom_create_task(
             priority=parsed.priority,
             due_date=parsed.due_date,
             tags=parsed.tags,
+            sec=sec,
+            personal_task_store_getter=personal_task_store_getter,
+            personal_tasks_db_path=personal_tasks_db_path,
+        ),
+        timeout_seconds,
+    )
+
+
+def _execute_tom_complete_task(
+    *,
+    task_id: str,
+    sec: TomMCPSecurityContext,
+    personal_task_store_getter: Optional[Callable[[], Any]] = None,
+    personal_tasks_db_path: Optional[Path] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
+    """Atomically mark an isolated personal task as completed (idempotent)."""
+    import sqlite3
+
+    from openjarvis.core.config import DEFAULT_CONFIG_DIR
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise TomMCPError("TIMEOUT", "Task completion cancelled before write.")
+
+    owns_store = personal_task_store_getter is None
+    if owns_store:
+        target = (
+            Path(personal_tasks_db_path)
+            if personal_tasks_db_path is not None
+            else DEFAULT_CONFIG_DIR / "personal_tasks.db"
+        )
+        # Avoid creating an empty personal_tasks.db when completing a missing task.
+        if not target.is_file():
+            raise TomMCPError("NOT_FOUND", f"Personal task '{task_id}' was not found.")
+
+    store: Any = None
+    try:
+        try:
+            store = (
+                personal_task_store_getter()
+                if not owns_store
+                else _get_default_personal_task_store(
+                    db_path=personal_tasks_db_path, read_only=False
+                )
+            )
+            result = store.complete_task(task_id=task_id, cancel_event=cancel_event)
+        except KeyError as exc:
+            raise TomMCPError(
+                "NOT_FOUND", f"Personal task '{task_id}' was not found."
+            ) from exc
+        except RuntimeError as exc:
+            if "cancelled" in str(exc).lower():
+                raise TomMCPError(
+                    "TIMEOUT", "Task completion cancelled before write."
+                ) from exc
+            raise TomMCPError("INTERNAL_ERROR", "Task completion failed.") from exc
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            raise TomMCPError("INTERNAL_ERROR", "Task completion failed.") from exc
+
+        return {
+            "success": True,
+            "task_id": sec.sanitize_text(
+                result.task_id, destination="mcp:tom_complete_task"
+            ),
+            "status": "completed",
+            "completed_at": sec.sanitize_text(
+                result.completed_at, destination="mcp:tom_complete_task"
+            ),
+            "already_completed": bool(result.already_completed),
+        }
+    finally:
+        if owns_store and store is not None:
+            close_fn = getattr(store, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+
+
+def run_tom_complete_task(
+    *,
+    task_id: str,
+    ctx: Optional[TomMCPSecurityContext] = None,
+    personal_task_store_getter: Optional[Callable[[], Any]] = None,
+    personal_tasks_db_path: Optional[Path] = None,
+    timeout_seconds: float = TASKS_TIMEOUT_SECONDS,
+) -> Dict[str, Any]:
+    """Authorize, validate, and idempotently complete an isolated personal task."""
+    sec = ctx or TomMCPSecurityContext()
+    sec.authorize("tom_complete_task", Capability.TASKS_WRITE)
+    try:
+        parsed = TomCompleteTaskInput.model_validate({"task_id": task_id})
+    except ValidationError as exc:
+        raise TomMCPError("VALIDATION_ERROR", _format_validation_error(exc)) from exc
+    return _run_with_timeout(
+        lambda: _execute_tom_complete_task(
+            task_id=parsed.task_id,
             sec=sec,
             personal_task_store_getter=personal_task_store_getter,
             personal_tasks_db_path=personal_tasks_db_path,
@@ -2433,6 +2561,18 @@ def build_tom_mcp_server(
         ),
         _make_tool_def(
             Tool,
+            name="tom_complete_task",
+            description=(
+                "Mark an existing open personal task in Tom's isolated personal "
+                "task store (~/.openjarvis/personal_tasks.db) as completed. "
+                "Idempotent for already-completed tasks; never touches scheduler jobs."
+            ),
+            input_schema=TomCompleteTaskInput.model_json_schema(),
+            output_schema=TomCompleteTaskOutput.model_json_schema(),
+            annotations=write_annotations,
+        ),
+        _make_tool_def(
+            Tool,
             name="tom_ask",
             description=(
                 "Single-turn query against Tom's local-only model. Cloud fallback "
@@ -2685,6 +2825,28 @@ def build_tom_mcp_server(
                 )
                 return True, TomCreateTaskOutput.model_validate(raw).model_dump()
 
+            if name == "tom_complete_task":
+                try:
+                    parsed_complete = TomCompleteTaskInput.model_validate(args)
+                except ValidationError as exc:
+                    raise TomMCPError(
+                        "VALIDATION_ERROR", _format_validation_error(exc)
+                    ) from exc
+                cancel_ev = threading.Event()
+                raw = await _run_bounded(
+                    write_sem,
+                    lambda: _execute_tom_complete_task(
+                        task_id=parsed_complete.task_id,
+                        sec=sec,
+                        personal_task_store_getter=personal_task_store_getter,
+                        personal_tasks_db_path=personal_tasks_db_path,
+                        cancel_event=cancel_ev,
+                    ),
+                    TASKS_TIMEOUT_SECONDS,
+                    cancel_event=cancel_ev,
+                )
+                return True, TomCompleteTaskOutput.model_validate(raw).model_dump()
+
             if name == "tom_ask":
                 try:
                     parsed_ask = TomAskInput.model_validate(args)
@@ -2724,6 +2886,7 @@ def build_tom_mcp_server(
                 "tom_list_tasks": "Task listing failed.",
                 "tom_create_note": "Note creation failed.",
                 "tom_create_task": "Task creation failed.",
+                "tom_complete_task": "Task completion failed.",
                 "tom_ask": "Local inference failed.",
             }.get(name, "Tool execution failed.")
             return False, _error_payload("INTERNAL_ERROR", generic, sec)
