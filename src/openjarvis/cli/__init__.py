@@ -34,6 +34,7 @@ def _should_skip_update_check(ctx: click.Context, argv: list[str]) -> bool:
         "personaplex",
         "voice-session",
         "intent",
+        "cyber",
     ):
         return True
     return ctx.invoked_subcommand == "scan" and "--data-boundaries" in argv
@@ -240,6 +241,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
         ("openjarvis.cli.personaplex_cmd", "personaplex", "personaplex"),
         ("openjarvis.cli.voice_session_cmd", "voice_session", "voice-session"),
         ("openjarvis.cli.intent_cmd", "intent", "intent"),
+        ("openjarvis.cli.cyber_cmd", "cyber", "cyber"),
     ):
         try:
             import importlib as _importlib
