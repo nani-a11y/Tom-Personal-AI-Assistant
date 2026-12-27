@@ -210,6 +210,15 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     except ImportError:
         pass
 
+    try:
+        from openjarvis.cli.vision_cmd import vision
+
+        cli.add_command(vision, "vision")
+    except Exception as _vis_exc:
+        import logging as _logging
+
+        _logging.getLogger(__name__).debug("vision command unavailable: %s", _vis_exc)
+
 
 def main() -> None:
     """Entry point registered as ``jarvis`` console script."""
