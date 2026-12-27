@@ -1342,3 +1342,318 @@ class TestPhase8ReadOnlyCapabilities:
             assert is_err is True
             payload = json.loads(res.content[0].text)
             assert payload["error"]["code"] == "PERMISSION_DENIED"
+
+
+class TestPhase811ReadOnlyLifecycle:
+    """Regression tests for PR #28 CodeRabbit findings A, B, and C."""
+
+    def test_missing_knowledge_and_scheduler_dbs_never_created(
+        self, tmp_path, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        from openjarvis.mcp.tom_server import (
+            run_tom_list_tasks,
+            run_tom_retrieve_knowledge,
+        )
+
+        missing_dir = tmp_path / "nonexistent_parent"
+        missing_kg = missing_dir / "knowledge.db"
+        missing_sched = missing_dir / "scheduler.db"
+        fake_cfg = SimpleNamespace(
+            connectors=SimpleNamespace(knowledge_db_path=str(missing_kg)),
+            scheduler=SimpleNamespace(db_path=str(missing_sched)),
+        )
+        monkeypatch.setattr("openjarvis.core.config.load_config", lambda: fake_cfg)
+
+        kg_out = run_tom_retrieve_knowledge(query="anything", top_k=5)
+        assert kg_out["count"] == 0
+        assert kg_out["results"] == []
+        assert kg_out["truncated"] is False
+        assert not missing_kg.exists()
+        assert not missing_dir.exists()
+
+        task_out = run_tom_list_tasks(limit=10)
+        assert task_out["count"] == 0
+        assert task_out["tasks"] == []
+        assert task_out["truncated"] is False
+        assert not missing_sched.exists()
+        assert not missing_dir.exists()
+
+    def test_readonly_stores_handle_uri_chars_and_reject_writes(
+        self, tmp_path, monkeypatch
+    ):
+        import sqlite3
+        from types import SimpleNamespace
+
+        from openjarvis.connectors.store import KnowledgeStore
+        from openjarvis.mcp.tom_server import (
+            run_tom_list_tasks,
+            run_tom_retrieve_knowledge,
+        )
+        from openjarvis.scheduler.store import SchedulerStore
+        from openjarvis.situational.tasks import TomTaskManager
+
+        # Directory with spaces and '#' verifies proper SQLite URI escaping.
+        special_dir = tmp_path / "dir #1 with spaces"
+        special_dir.mkdir()
+        kg_path = special_dir / "knowledge.db"
+        sched_path = special_dir / "scheduler.db"
+
+        # Seed populated databases using explicit write-mode constructors.
+        with KnowledgeStore(db_path=kg_path) as kg:
+            kg.store(
+                "Offline readonly knowledge entry",
+                source="notes",
+                title="Readonly Note",
+            )
+        sched_writer = SchedulerStore(sched_path)
+        mgr_writer = TomTaskManager(store=sched_writer)
+        mgr_writer.create_task(prompt="Readonly task item", priority="high")
+        sched_writer.close()
+
+        # Verify read-only constructors reject mutations.
+        with KnowledgeStore(db_path=kg_path, read_only=True) as kg_ro:
+            with pytest.raises(sqlite3.OperationalError):
+                kg_ro.store("should fail", source="notes")
+        sched_ro = SchedulerStore(sched_path, read_only=True)
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                sched_ro.save_task(
+                    {
+                        "id": "task_fail",
+                        "prompt": "nope",
+                        "schedule_type": "once",
+                        "schedule_value": "2026-12-27T00:00:00Z",
+                    }
+                )
+        finally:
+            sched_ro.close()
+
+        kg_before = kg_path.read_bytes()
+        sched_before = sched_path.read_bytes()
+
+        fake_cfg = SimpleNamespace(
+            connectors=SimpleNamespace(knowledge_db_path=str(kg_path)),
+            scheduler=SimpleNamespace(db_path=str(sched_path)),
+        )
+        monkeypatch.setattr("openjarvis.core.config.load_config", lambda: fake_cfg)
+
+        kg_out = run_tom_retrieve_knowledge(query="Offline readonly", top_k=5)
+        assert kg_out["count"] == 1
+        assert (
+            "Offline readonly knowledge entry"
+            in kg_out["results"][0]["content_wrapped"]
+        )
+
+        task_out = run_tom_list_tasks(limit=10)
+        assert task_out["count"] == 1
+        assert "Readonly task item" in task_out["tasks"][0]["prompt_wrapped"]
+
+        assert kg_path.read_bytes() == kg_before
+        assert sched_path.read_bytes() == sched_before
+
+    def test_corrupt_dbs_return_sanitized_internal_error_no_writable_fallback(
+        self, tmp_path, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        from openjarvis.mcp.tom_server import (
+            run_tom_list_tasks,
+            run_tom_retrieve_knowledge,
+        )
+
+        kg_path = tmp_path / "corrupt_knowledge.db"
+        sched_path = tmp_path / "corrupt_scheduler.db"
+        kg_path.write_bytes(b"NOT A VALID SQLITE DATABASE")
+        sched_path.write_bytes(b"NOT A VALID SQLITE DATABASE")
+
+        fake_cfg = SimpleNamespace(
+            connectors=SimpleNamespace(knowledge_db_path=str(kg_path)),
+            scheduler=SimpleNamespace(db_path=str(sched_path)),
+        )
+        monkeypatch.setattr("openjarvis.core.config.load_config", lambda: fake_cfg)
+
+        with pytest.raises(TomMCPError) as kg_exc:
+            run_tom_retrieve_knowledge(query="test", top_k=5)
+        assert kg_exc.value.code == "INTERNAL_ERROR"
+        assert str(kg_path) not in kg_exc.value.message
+        assert "sqlite" not in kg_exc.value.message.lower()
+        assert kg_path.read_bytes() == b"NOT A VALID SQLITE DATABASE"
+
+        with pytest.raises(TomMCPError) as task_exc:
+            run_tom_list_tasks(limit=5)
+        assert task_exc.value.code == "INTERNAL_ERROR"
+        assert str(sched_path) not in task_exc.value.message
+        assert "sqlite" not in task_exc.value.message.lower()
+        assert sched_path.read_bytes() == b"NOT A VALID SQLITE DATABASE"
+
+    def test_ownership_cleanup_default_vs_injected_instances(self, monkeypatch):
+        import sqlite3
+
+        from openjarvis.mcp import tom_server
+        from openjarvis.mcp.tom_server import (
+            run_tom_list_tasks,
+            run_tom_retrieve_knowledge,
+        )
+        from openjarvis.situational.tasks import TomTaskManager
+
+        class _SpyStore:
+            def __init__(self, *, fail: bool = False):
+                self.fail = fail
+                self.closed = 0
+
+            def retrieve(self, _query, **_kwargs):
+                if self.fail:
+                    raise sqlite3.OperationalError("boom")
+                return []
+
+            def close(self):
+                self.closed += 1
+
+        class _SpyManager:
+            def __init__(self, *, fail: bool = False):
+                self.fail = fail
+                self.closed = 0
+
+            def list_tasks(self, **_kwargs):
+                if self.fail:
+                    raise sqlite3.OperationalError("boom")
+                return []
+
+            def close(self):
+                self.closed += 1
+
+        # Default-owned instances close on both success and failure.
+        for fail in (False, True):
+            kg_spy = _SpyStore(fail=fail)
+            mgr_spy = _SpyManager(fail=fail)
+            monkeypatch.setattr(
+                tom_server, "_get_default_knowledge_store", lambda s=kg_spy: s
+            )
+            monkeypatch.setattr(
+                tom_server, "_get_default_task_manager", lambda m=mgr_spy: m
+            )
+            if fail:
+                with pytest.raises(TomMCPError):
+                    run_tom_retrieve_knowledge(query="q")
+                with pytest.raises(TomMCPError):
+                    run_tom_list_tasks()
+            else:
+                assert run_tom_retrieve_knowledge(query="q")["count"] == 0
+                assert run_tom_list_tasks()["count"] == 0
+            assert kg_spy.closed == 1
+            assert mgr_spy.closed == 1
+
+        # Injected instances are caller-owned and NEVER closed.
+        for fail in (False, True):
+            injected_kg = _SpyStore(fail=fail)
+            injected_mgr = _SpyManager(fail=fail)
+            if fail:
+                with pytest.raises(TomMCPError):
+                    run_tom_retrieve_knowledge(
+                        query="q", knowledge_getter=lambda s=injected_kg: s
+                    )
+                with pytest.raises(TomMCPError):
+                    run_tom_list_tasks(task_manager_getter=lambda m=injected_mgr: m)
+            else:
+                run_tom_retrieve_knowledge(
+                    query="q", knowledge_getter=lambda s=injected_kg: s
+                )
+                run_tom_list_tasks(task_manager_getter=lambda m=injected_mgr: m)
+            assert injected_kg.closed == 0
+            assert injected_mgr.closed == 0
+
+        # TomTaskManager(store=shared) never closes the caller's shared store.
+        shared_store = _SpyManager()
+        wrapper = TomTaskManager(store=shared_store)  # type: ignore[arg-type]
+        wrapper.close()
+        assert shared_store.closed == 0
+
+    def test_timeout_holds_read_permit_until_worker_exits(self, monkeypatch):
+        import asyncio
+        import threading
+        from types import SimpleNamespace
+
+        from openjarvis.mcp import tom_server
+        from openjarvis.mcp.tom_server import build_tom_mcp_server
+
+        monkeypatch.setattr(tom_server, "MAX_CONCURRENT_READS", 1)
+        monkeypatch.setattr(tom_server, "KNOWLEDGE_TIMEOUT_SECONDS", 0.08)
+
+        first_started = threading.Event()
+        release_first = threading.Event()
+        first_finished = threading.Event()
+        second_entered = threading.Event()
+        call_counter = {"n": 0}
+        lock = threading.Lock()
+
+        class _SyncStore:
+            def retrieve(self, _query, **_kwargs):
+                with lock:
+                    call_counter["n"] += 1
+                    idx = call_counter["n"]
+                if idx == 1:
+                    first_started.set()
+                    release_first.wait(timeout=5.0)
+                    first_finished.set()
+                    return []
+                if idx == 2:
+                    second_entered.set()
+                    raise RuntimeError("transient failure")
+                return []
+
+        store = _SyncStore()
+        server = build_tom_mcp_server(knowledge_getter=lambda: store)
+
+        async def _call_knowledge():
+            if hasattr(server, "get_request_handler"):
+                entry = server.get_request_handler("tools/call")
+                handler = getattr(entry, "handler", entry)
+                params = SimpleNamespace(
+                    name="tom_retrieve_knowledge",
+                    arguments={"query": "sync", "top_k": 1},
+                )
+                return await handler(None, params)
+            from mcp.types import CallToolRequest, CallToolRequestParams
+
+            handler = server.request_handlers[CallToolRequest]
+            req = CallToolRequest(
+                params=CallToolRequestParams(
+                    name="tom_retrieve_knowledge",
+                    arguments={"query": "sync", "top_k": 1},
+                )
+            )
+            return (await handler(req)).root
+
+        async def _run():
+            # 1. First worker blocks and times out while holding the permit.
+            res1 = await _call_knowledge()
+            assert first_started.is_set()
+            assert not first_finished.is_set()
+            assert json.loads(res1.content[0].text)["error"]["code"] == "TIMEOUT"
+
+            # 2. Second request must NOT enter the worker while #1 still holds permit.
+            res2 = await _call_knowledge()
+            assert json.loads(res2.content[0].text)["error"]["code"] == "TIMEOUT"
+            assert not second_entered.is_set()
+
+            # 3. Release worker #1; permit returns once worker #1 truly exits.
+            release_first.set()
+            assert first_finished.wait(timeout=5.0)
+            await asyncio.sleep(0.05)
+
+            # 4. Next call runs and raises an exception (must release exactly once).
+            res3 = await _call_knowledge()
+            assert second_entered.is_set()
+            assert json.loads(res3.content[0].text)["error"]["code"] == "INTERNAL_ERROR"
+
+            # 5. Normal completion after exception succeeds and leaves permit usable.
+            res4 = await _call_knowledge()
+            is_err = getattr(res4, "is_error", None)
+            if is_err is None:
+                is_err = getattr(res4, "isError", False)
+            assert is_err is False
+            assert json.loads(res4.content[0].text)["count"] == 0
+
+        asyncio.run(_run())
