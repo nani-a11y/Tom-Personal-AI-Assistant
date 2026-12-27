@@ -57,6 +57,18 @@ class TaskItem:
         }
 
 
+def is_user_task_item(item: TaskItem) -> bool:
+    """Return True only when *item* is explicitly classified as a user task.
+
+    Fail-closed policy: requires ``metadata["kind"] == "task"``. Legacy records
+    without an explicit ``kind`` marker, cron/interval scheduler jobs,
+    reminders, operator tasks, and ``TomTaskExecutor`` automated records are
+    all excluded so they can never be misclassified as user tasks.
+    """
+    meta = item.metadata if isinstance(item.metadata, dict) else {}
+    return meta.get("kind") == "task"
+
+
 class TomTaskManager:
     """Manager for Tom's tasks, deadlines, and schedule awareness."""
 
@@ -82,7 +94,8 @@ class TomTaskManager:
     ) -> str:
         """Create and persist a task in SchedulerStore."""
         task_id = f"task_{uuid.uuid4().hex[:8]}"
-        meta = metadata or {}
+        meta = dict(metadata) if metadata else {}
+        meta["kind"] = "task"
         prio = priority.lower() if priority.lower() in ("high", "medium", "low") else "medium"
         meta["priority"] = prio
 
@@ -113,7 +126,13 @@ class TomTaskManager:
         logger.debug("Created task %s with priority %s", task_id, prio)
         return task_id
 
-    def list_tasks(self, status: Optional[str] = None, include_completed: bool = False) -> List[TaskItem]:
+    def list_tasks(
+        self,
+        status: Optional[str] = None,
+        include_completed: bool = False,
+        *,
+        user_tasks_only: bool = False,
+    ) -> List[TaskItem]:
         """List tasks, calculating deadline and overdue status relative to now."""
         raw_tasks = self._store.list_tasks(status=status)
         now = datetime.now().astimezone()
@@ -167,6 +186,8 @@ class TomTaskManager:
 
         # Sort: overdue first, then by priority (high > medium > low), then by deadline
         prio_order = {"high": 0, "medium": 1, "low": 2}
+        if user_tasks_only:
+            items = [t for t in items if is_user_task_item(t)]
         items.sort(key=lambda t: (not t.is_overdue, prio_order.get(t.priority, 1)))
         return items
 
@@ -330,4 +351,5 @@ class TomTaskManager:
 __all__ = [
     "TaskItem",
     "TomTaskManager",
+    "is_user_task_item",
 ]

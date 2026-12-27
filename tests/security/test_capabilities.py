@@ -33,6 +33,8 @@ class TestCapability:
             "code:execute",
             "memory:read",
             "memory:write",
+            "knowledge:read",
+            "tasks:read",
             "channel:send",
             "tool:invoke",
             "schedule:create",
@@ -318,6 +320,8 @@ class TestMCPPrincipalIsolation:
         configure_mcp_principal(policy)
 
         assert policy.check(MCP_PRINCIPAL_ID, "memory:read")
+        assert policy.check(MCP_PRINCIPAL_ID, "knowledge:read")
+        assert policy.check(MCP_PRINCIPAL_ID, "tasks:read")
         assert policy.check(MCP_PRINCIPAL_ID, "tool:invoke")
         assert not policy.check(MCP_PRINCIPAL_ID, "memory:write")
         assert not policy.check(MCP_PRINCIPAL_ID, "file:read")
@@ -338,6 +342,8 @@ class TestMCPPrincipalIsolation:
         policy = CapabilityPolicy(default_deny=False)
         configure_mcp_principal(policy)
         assert policy.check(MCP_PRINCIPAL_ID, "memory:read")
+        assert policy.check(MCP_PRINCIPAL_ID, "knowledge:read")
+        assert policy.check(MCP_PRINCIPAL_ID, "tasks:read")
         assert policy.check(MCP_PRINCIPAL_ID, "tool:invoke")
         assert not policy.check(MCP_PRINCIPAL_ID, "unknown:capability")
         assert not policy.check(MCP_PRINCIPAL_ID, "memory:write")

@@ -10,9 +10,10 @@
 
 1. **Isolated Principal (`"mcp"`):**
    - `CapabilityPolicy(default_deny=True)` with explicit isolation from `"_default"`.
-   - **Granted:** `memory:read`, `tool:invoke`.
+   - **Granted:** `memory:read`, `knowledge:read`, `tasks:read`, `tool:invoke`.
    - **Explicitly Denied:** `file:read`, `file:write`, `network:fetch`, `code:execute`, `memory:write`, `channel:send`, `schedule:create`, `system:admin`.
-2. **Explicit Allowlist:** Only `tom_status`, `tom_search_memory`, and `tom_ask` are exposed in Phase 1–2. `tom_retrieve_knowledge` and `tom_create_note` are **deferred** until trust-tier/PII gating and out-of-band human consent are implemented.
+2. **Explicit Allowlist:** Phase 8.1 exposes five tools via `TOOL_CAPABILITIES`: `tom_status`, `tom_search_memory`, `tom_retrieve_knowledge`, `tom_list_tasks`, and `tom_ask`. Mutating tools (`tom_create_note`, `tom_create_task`) remain **deferred** to Phase 8.2+.
+   - *Future note-storage decision (Phase 8.2 design):* When implemented behind explicit write opt-in, `tom_create_note` will store Markdown files under `~/.openjarvis/notes/`.
 3. **Output & Error Boundary:** All responses and error messages pass through fail-closed `BoundaryGuard` (`mode="redact"` or `"block"`, `require_scanners=True`) and `CredentialStripper`. No raw tracebacks or sensitive local home paths are returned.
 
 ---
