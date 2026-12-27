@@ -1,7 +1,7 @@
 # Tom Local MCP Server Guide
 
 ## What Tom MCP Integration Does
-Tom's standalone **local STDIO MCP server** lets MCP-compatible external AI clients (such as Claude Desktop, Claude Code, Cursor, Codex CLI, or Antigravity) discover and invoke **seven** approved capabilities inside Tom Personal AI Assistant:
+Tom's standalone **local STDIO MCP server** lets MCP-compatible external AI clients (such as Claude Desktop, Claude Code, Cursor, Codex CLI, or Antigravity) discover and invoke **eight** approved capabilities inside Tom Personal AI Assistant:
 
 1. `tom_status` — Read-only operational status (works even when Ollama or `jarvis serve` is offline).
 2. `tom_search_memory` — Read-only search over `TomMemory`, sanitized and wrapped as untrusted data.
@@ -9,7 +9,8 @@ Tom's standalone **local STDIO MCP server** lets MCP-compatible external AI clie
 4. `tom_list_tasks` — Read-only listing of user tasks (`scheduler.db`, strict `kind == "task"`) and isolated personal tasks (`personal_tasks.db`), allowlisted fields, sanitized and wrapped as untrusted data.
 5. `tom_create_note` — Narrowly scoped local Markdown note creation under `~/.openjarvis/notes/` (`notes:write`, exclusive atomic create, no overwrite, fails closed on detected secrets/PII).
 6. `tom_create_task` — Isolated non-executable personal task creation under `~/.openjarvis/personal_tasks.db` (`tasks:write`, `status="open"`, calendar `due_date` only, never scheduled or executed).
-7. `tom_ask` — Single-turn query against Tom's local-only model (`ollama`, cloud fallback and tool execution disabled).
+7. `tom_complete_task` — Idempotent `open → completed` personal task transition in `~/.openjarvis/personal_tasks.db` (`tasks:write`, server-generated UTC `completed_at`, never touches scheduler jobs).
+8. `tom_ask` — Single-turn query against Tom's local-only model (`ollama`, cloud fallback and tool execution disabled).
 
 This is an **integration interface**, not a replacement runtime, not a new agent, and completely independent of any external marketplace.
 
@@ -83,11 +84,12 @@ Configure your local MCP-compatible client to launch the server using your Tom v
 | `tom_list_tasks` | `tasks:read` | `5.0s` | `include_completed: bool = false`, optional `priority` (`high` \| `medium` \| `normal` \| `low`), `limit` (1–25, default `10`) |
 | `tom_create_note` | `notes:write` | `5.0s` | `title` (1–160 chars, single-line), `content` (1–20,000 chars, <= 80,000 UTF-8 bytes), optional `tags` (<= 10 tags, 1–40 chars each). Rate limit: `5` req/min, burst `2`, max `1` concurrent write. |
 | `tom_create_task` | `tasks:write` | `5.0s` | `title` (1–160 chars, single-line), optional `description` (<= 4,000 chars, <= 16,000 UTF-8 bytes), `priority` (`low` \| `normal` \| `high`, default `normal`), optional `due_date` (`YYYY-MM-DD`), optional `tags` (<= 10 tags, 1–40 chars each). Stored in `~/.openjarvis/personal_tasks.db` (`status="open"`, non-executable). Shared write rate limit: `5` req/min, burst `2`, max `1` concurrent write. |
+| `tom_complete_task` | `tasks:write` | `5.0s` | `task_id` (`ptask_<12 lowercase hex>`). Atomically transitions `open → completed` with server-generated UTC `completed_at`; idempotent for already-completed tasks; returns `NOT_FOUND` when missing. Shared write rate limit (`mcp:write`): `5` req/min, burst `2`, max `1` concurrent write. |
 | `tom_ask` | `tool:invoke` | `30.0s` | `prompt` (1–4096 chars), `max_tokens` (16–512, default `256`), `temperature` (0.0–1.0, default `0.3`) |
 
-All other mutating and privileged capabilities—including shell execution, arbitrary filesystem read/write, memory writes, network fetching, message sending, cron/scheduler creation, task execution, and task editing/deletion—are **excluded** at both registration and invocation time.
+All other mutating and privileged capabilities—including shell execution, arbitrary filesystem read/write, memory writes, network fetching, message sending, cron/scheduler creation, task execution, and task editing/reopening/deletion—are **excluded** at both registration and invocation time.
 
-> **Note:** The separately submitted Agensi v1.0 skill package documents the initial 3-tool release (and does not include note or task creation). It remains unchanged.
+> **Note:** The separately submitted Agensi v1.0 skill package documents the initial 3-tool release (and does not include note creation, task creation, or task completion). It remains unchanged.
 
 ---
 
