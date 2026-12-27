@@ -29,7 +29,7 @@ _DATA_BOUNDARY_BOOTSTRAP = (
 
 def _should_skip_update_check(ctx: click.Context, argv: list[str]) -> bool:
     """Return true for commands whose diagnostics should remain local-only."""
-    if "--research" in argv or ctx.invoked_subcommand == "mcp":
+    if "--research" in argv or ctx.invoked_subcommand in ("mcp", "personaplex"):
         return True
     return ctx.invoked_subcommand == "scan" and "--data-boundaries" in argv
 
@@ -232,6 +232,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
         ("openjarvis.cli.environment_cmd", "environment", "environment"),
         ("openjarvis.cli.navigation_cmd", "navigation", "navigation"),
         ("openjarvis.cli.proactive_cmd", "proactive", "proactive"),
+        ("openjarvis.cli.personaplex_cmd", "personaplex", "personaplex"),
     ):
         try:
             import importlib as _importlib
