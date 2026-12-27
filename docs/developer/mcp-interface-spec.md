@@ -12,7 +12,7 @@
    - `CapabilityPolicy(default_deny=True)` with explicit isolation from `"_default"`.
    - **Granted:** `memory:read`, `knowledge:read`, `tasks:read`, `tasks:write`, `notes:write`, `tool:invoke`.
    - **Explicitly Denied:** `file:read`, `file:write`, `network:fetch`, `code:execute`, `memory:write`, `channel:send`, `schedule:create`, `system:admin`.
-2. **Explicit Allowlist:** Phase 8.4 exposes eight tools via `TOOL_CAPABILITIES`: `tom_status`, `tom_search_memory`, `tom_retrieve_knowledge`, `tom_list_tasks`, `tom_create_note`, `tom_create_task`, `tom_complete_task`, and `tom_ask`. Task execution, scheduling, editing, reopening, and deletion remain unsupported.
+2. **Explicit Allowlist:** Phase 8.5 exposes nine tools via `TOOL_CAPABILITIES`: `tom_status`, `tom_search_memory`, `tom_retrieve_knowledge`, `tom_list_tasks`, `tom_create_note`, `tom_create_task`, `tom_update_task`, `tom_complete_task`, and `tom_ask`. Task execution, scheduling, reopening, and deletion remain unsupported.
    - *`tom_create_note` contract (`notes:write`, `5.0s` timeout, `5` req/min / burst `2`, `MAX_CONCURRENT_WRITES=1`):*
      - **Inputs (`extra="forbid"`, strict UTF-8):** `title` (`1..160` chars, single-line, no control chars), `content` (`1..20,000` chars, `<= 80,000` UTF-8 bytes, no prohibited control chars), optional `tags` (`0..10` strings, each `1..40` chars, deduplicated). No caller-controlled path, directory, or filename is accepted.
      - **Outputs:** Allowlisted metadata only: `success: true`, `note_id`, `title`, `relative_path` (relative to `~/.openjarvis/notes/`), `created_at` (ISO-8601 UTC), `tags`.
@@ -24,6 +24,12 @@
      - **Storage isolation:** Stored in a dedicated SQLite database `~/.openjarvis/personal_tasks.db` (`0600` file, `0700` dir, symlinks rejected, parameterized transactional SQL with rollback on error). Completely separate from `scheduler.db`; `TaskScheduler` and `TomTaskExecutor` never poll, claim, or execute personal tasks.
      - **Discovery & read-only behavior:** Visible via `tom_list_tasks` (read-only `mode=ro` + `PRAGMA query_only=ON`, returns empty when DB is absent with zero filesystem side effects).
      - **Content security:** `CredentialStripper` + `BoundaryGuard(mode="block", require_scanners=True)` scan `title`, `description`, and every `tag` before touching disk (never silently modified).
+   - *`tom_update_task` contract (`tasks:write`, `5.0s` timeout, shared write limiter `5` req/min / burst `2`, `MAX_CONCURRENT_WRITES=1`):*
+     - **Inputs (`extra="forbid"`, strict UTF-8):** Required `task_id` (`^ptask_[0-9a-f]{12}$`) plus one or more of `title` (`1..160` chars, single-line), `description` (`0..4,000` chars, `<= 16,000` UTF-8 bytes), `priority` (`low` | `normal` | `high`), `due_date` (`YYYY-MM-DD` or explicit `null` to clear), `tags` (`0..10` strings, `1..40` chars each, deduplicated). Empty updates are rejected (`VALIDATION_ERROR`).
+     - **Omission vs `null` semantics:** Omitted fields are preserved unchanged. Explicit `due_date: null` clears `due_date`. Explicit `null` for `title`, `description`, `priority`, or `tags` is rejected (`VALIDATION_ERROR`).
+     - **Outputs:** Allowlisted metadata only: `success: true`, `task_id`, `title`, `description`, `priority`, `due_date`, `tags`, `status: "open"`, `created_at`.
+     - **Lifecycle & isolation:** Atomic `BEGIN IMMEDIATE` transaction updates only `open` tasks; `id`, `status`, `source`, `created_at`, and `completed_at` are immutable. Editing a completed task fails with `TASK_COMPLETED`. Missing task IDs return sanitized `NOT_FOUND` without creating an empty DB. Completely isolated from `scheduler.db`, `TaskScheduler`, `TomTaskExecutor`, and reminders.
+     - **Content security:** `CredentialStripper` + `BoundaryGuard(mode="block", require_scanners=True)` scan every supplied `title`, `description`, and `tag` before touching disk (never silently modified).
    - *`tom_complete_task` contract (`tasks:write`, `5.0s` timeout, shared write limiter `5` req/min / burst `2`, `MAX_CONCURRENT_WRITES=1`):*
      - **Inputs (`extra="forbid"`, strict string):** `task_id` matching exact `^ptask_[0-9a-f]{12}$`. No database path, status, timestamp, or extra properties accepted.
      - **Outputs:** Allowlisted metadata only: `success: true`, `task_id`, `status: "completed"`, `completed_at` (server-generated ISO-8601 UTC), `already_completed: bool`.
@@ -45,6 +51,7 @@
 | `PERMISSION_DENIED` | Tool Result (`isError: true`) | Principal `"mcp"` lacks required capability |
 | `RATE_LIMITED` | Tool Result (`isError: true`) | Token bucket limit exceeded for `"mcp"` |
 | `NOT_FOUND` | Tool Result (`isError: true`) | Target personal task ID does not exist (sanitized; never exposes DB path or SQL) |
+| `TASK_COMPLETED` | Tool Result (`isError: true`) | Attempted to edit an already-completed personal task (sanitized; immutable after completion) |
 | `MODEL_OFFLINE` | Tool Result (`isError: true`) | Local Ollama/inference engine unreachable |
 | `CLOUD_FALLBACK_REJECTED` | Tool Result (`isError: true`) | Engine resolved to a cloud provider (`is_cloud=True`) or a non-loopback Ollama host (`[engine.ollama].host` > `OLLAMA_HOST`), rejected by local-only policy |
 | `TIMEOUT` | Tool Result (`isError: true`) | Operation exceeded capability timeout budget |

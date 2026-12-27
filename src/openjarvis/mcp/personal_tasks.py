@@ -45,7 +45,13 @@ MAX_PERSONAL_TASK_TAG_CHARS = 40
 VALID_PERSONAL_TASK_PRIORITIES = frozenset({"low", "normal", "high"})
 VALID_PERSONAL_TASK_STATUSES = frozenset({"open", "completed"})
 
+_UNSET: object = object()
 _SQLITE_BUSY_TIMEOUT_MS = 5_000
+
+
+class TaskNotEditableError(Exception):
+    """Raised when attempting to edit a personal task that is no longer open."""
+
 
 _CREATE_TABLE_SQL = """\
 CREATE TABLE IF NOT EXISTS personal_tasks (
@@ -345,6 +351,160 @@ class PersonalTaskStore:
             created_at=created_at,
         )
 
+    def update_task(
+        self,
+        *,
+        task_id: str,
+        title: object = _UNSET,
+        description: object = _UNSET,
+        priority: object = _UNSET,
+        due_date: object = _UNSET,
+        tags: object = _UNSET,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> PersonalTask:
+        """Atomically update editable fields of an ``open`` personal task.
+
+        Omitted fields (``_UNSET``) are left unchanged. Explicit ``due_date=None``
+        clears ``due_date`` to ``NULL``. Non-nullable fields reject ``None``.
+        Completed tasks raise ``TaskNotEditableError`` and missing IDs raise
+        ``KeyError``. Never alters ``id``, ``status``, ``source``,
+        ``created_at``, or ``completed_at``.
+        """
+        if self._read_only:
+            raise sqlite3.OperationalError("Cannot write to a read-only task store.")
+        if not isinstance(task_id, str) or not PERSONAL_TASK_ID_RE.fullmatch(task_id):
+            raise ValueError(f"Invalid personal task ID format: {task_id!r}")
+
+        updates: List[str] = []
+        params: List[object] = []
+
+        if title is not _UNSET:
+            if not isinstance(title, str) or not title.strip():
+                raise ValueError("title must be a non-empty string.")
+            updates.append("title = ?")
+            params.append(title)
+        if description is not _UNSET:
+            if not isinstance(description, str):
+                raise ValueError("description must be a string.")
+            updates.append("description = ?")
+            params.append(description)
+        if priority is not _UNSET:
+            if (
+                not isinstance(priority, str)
+                or priority not in VALID_PERSONAL_TASK_PRIORITIES
+            ):
+                raise ValueError(f"Unsupported priority: {priority!r}")
+            updates.append("priority = ?")
+            params.append(priority)
+        if due_date is not _UNSET:
+            if due_date is not None:
+                if not isinstance(due_date, str) or not _ISO_DATE_RE.fullmatch(
+                    due_date
+                ):
+                    raise ValueError(
+                        f"Invalid due_date format (expected YYYY-MM-DD): {due_date!r}"
+                    )
+                date.fromisoformat(due_date)
+            updates.append("due_date = ?")
+            params.append(due_date)
+        if tags is not _UNSET:
+            if not isinstance(tags, list):
+                raise ValueError("tags must be a list of strings.")
+            clean_tags = [str(t) for t in tags]
+            updates.append("tags_json = ?")
+            params.append(json.dumps(clean_tags, ensure_ascii=False))
+
+        if not updates:
+            raise ValueError("At least one field must be provided to update.")
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("Task update cancelled before write.")
+
+        try:
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Task update cancelled before write.")
+            self._conn.execute("BEGIN IMMEDIATE")
+            has_completed_at = self._has_completed_at_column()
+            completed_col = (
+                "completed_at" if has_completed_at else "NULL AS completed_at"
+            )
+            row = self._conn.execute(
+                f"""
+                SELECT id, title, description, priority, due_date,
+                       tags_json, status, created_at, {completed_col}
+                FROM personal_tasks
+                WHERE id = ?
+                """,
+                (task_id,),
+            ).fetchone()
+            if row is None:
+                self._conn.rollback()
+                raise KeyError("Personal task not found.")
+
+            current_status = str(row["status"])
+            if current_status != "open":
+                self._conn.rollback()
+                raise TaskNotEditableError("Completed personal tasks cannot be edited.")
+            if cancel_event is not None and cancel_event.is_set():
+                self._conn.rollback()
+                raise RuntimeError("Task update cancelled before write.")
+
+            update_sql = (
+                f"UPDATE personal_tasks SET {', '.join(updates)} "
+                "WHERE id = ? AND status = 'open'"
+            )
+            cur = self._conn.execute(update_sql, (*params, task_id))
+            if cur.rowcount != 1:
+                self._conn.rollback()
+                raise sqlite3.IntegrityError("Concurrent task update conflict.")
+
+            updated_row = self._conn.execute(
+                f"""
+                SELECT id, title, description, priority, due_date,
+                       tags_json, status, created_at, {completed_col}
+                FROM personal_tasks
+                WHERE id = ?
+                """,
+                (task_id,),
+            ).fetchone()
+            self._conn.commit()
+        except Exception:
+            try:
+                if self._conn.in_transaction:
+                    self._conn.rollback()
+            except Exception:
+                pass
+            raise
+
+        raw_tags = updated_row["tags_json"]
+        tags_list: List[str] = []
+        if isinstance(raw_tags, str):
+            try:
+                parsed = json.loads(raw_tags)
+                if isinstance(parsed, list):
+                    tags_list = [str(t) for t in parsed]
+            except (json.JSONDecodeError, TypeError):
+                tags_list = []
+
+        return PersonalTask(
+            id=str(updated_row["id"]),
+            title=str(updated_row["title"]),
+            description=str(updated_row["description"]),
+            priority=str(updated_row["priority"]),
+            due_date=(
+                str(updated_row["due_date"])
+                if updated_row["due_date"] is not None
+                else None
+            ),
+            tags=tags_list,
+            status=str(updated_row["status"]),
+            created_at=str(updated_row["created_at"]),
+            completed_at=(
+                str(updated_row["completed_at"])
+                if updated_row["completed_at"] is not None
+                else None
+            ),
+        )
+
     def complete_task(
         self,
         *,
@@ -507,6 +667,8 @@ __all__ = [
     "PersonalTask",
     "PersonalTaskCompletion",
     "PersonalTaskStore",
+    "TaskNotEditableError",
     "VALID_PERSONAL_TASK_PRIORITIES",
     "VALID_PERSONAL_TASK_STATUSES",
+    "_UNSET",
 ]
